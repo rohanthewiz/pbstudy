@@ -40,16 +40,6 @@ Seeded 2026-10-12 from all seven session docs (`2026-0805-1823` through
 
 ## Open
 
-- **N-003** · raised `2026-0805-1917-phase2-notes-tags-xrefs` · value low
-  The reader loads `ChapterMarks` on every chapter render
-  (`web/handlers_read.go:143`). Fine at present scale; if it ever shows up, the
-  fix is a per-chapter cache invalidated on study writes, not a schema change.
-  Lapsed once: dropped from `2026-0805-1935` without being done.
-  *Measured 2026-11-18 (`2026-1118-1346-deep-look-reliability-performance-usability`):*
-  with every note in the database anchored in the one chapter, `ChapterMarks`
-  took 1.2 ms at 500 notes and 5.8 ms at 2000. Nothing to fix at any size a
-  personal database reaches.
-
 - **N-005** · raised `2026-0805-2048-phase5-sync` · value low
   Live-tag duplicate files still accumulate, one per machine per name.
   Compaction clears them once they are *tombstoned* (the orphan branch in
@@ -195,6 +185,18 @@ item yet; items move here from Open when the user decides they are "later".
 
 ## Non-goals
 
+- **N-003** · raised `2026-0805-1917-phase2-notes-tags-xrefs` · declined
+  2026-11-23 — A per-chapter cache for `ChapterMarks`, which the reader calls
+  on every chapter render (`web/handlers_read.go:143`) to draw the indicator
+  dots. Measured 2026-11-18
+  (`2026-1118-1346-deep-look-reliability-performance-usability`) with every
+  note in the database anchored in the one chapter, the worst case for a
+  query filtered by book and chapter: 1.2 ms at 500 notes, 5.8 ms at 2000.
+  A cache would need invalidating on every study write (note, anchor and
+  xref edits, and each sync import) to save a few milliseconds nobody would
+  notice. Neither `study/marks.go` nor the handler has changed since the
+  measurement. If a render ever does feel slow, the fix is still that cache,
+  not a schema change.
 - **N-008** · declined `2026-0805-2048-phase5-sync` — Two machines editing the
   same note while both are offline still loses one side (last write wins).
   Accepted for a single user; the snapshots are the net.
