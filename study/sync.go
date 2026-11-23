@@ -569,13 +569,7 @@ func ApplySermon(db *sql.DB, rec SermonRecord) error {
 		return err
 	}
 
-	status := rec.Status
-	if status == StatusDrafting || status == "" {
-		status = StatusOutline
-		if strings.TrimSpace(rec.DraftMD) != "" {
-			status = StatusDrafted
-		}
-	}
+	status := settledStatus(rec.Status, rec.DraftMD)
 
 	res, err := db.Exec(
 		`UPDATE sermons SET title = $1, outline = $2, draft_md = $3, status = $4,

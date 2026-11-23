@@ -135,16 +135,6 @@ Seeded 2026-10-12 from all seven session docs (`2026-0805-1823` through
   when someone gets near the cap: a "showing the newest 500" notice like the
   search page's, and a titles-only query for the picker.
 
-- **N-036** · raised `2026-1118-1346-deep-look-reliability-performance-usability` · value medium
-  *Usability.* A deleted note or sermon cannot be brought back from the UI,
-  although the row, and a note's anchors, are kept as a tombstone until
-  `pbstudy compact` removes them (90 days by default). The delete button
-  says the note is "retired rather than erased" and then offers no way to
-  see it again. Wanted: a "Recently deleted" page with Restore (clear
-  `deleted_at`, bump `updated_at` so the undelete wins the sync clock).
-  Open detail: a note's tag links survive its own delete but not the
-  delete of the tag.
-
 - **N-038** · raised `2026-1118-1346-deep-look-reliability-performance-usability` · value low
   *Usability.* The AI draft can be read only on the builder page. Both
   exports are the outline; the draft, the thing that was paid for, has no
@@ -186,7 +176,7 @@ item yet; items move here from Open when the user decides they are "later".
 ## Non-goals
 
 - **N-003** · raised `2026-0805-1917-phase2-notes-tags-xrefs` · declined
-  2026-11-23 — A per-chapter cache for `ChapterMarks`, which the reader calls
+  2026-11-23, `2026-1123-0033-n003-n036-recently-deleted-restore` — A per-chapter cache for `ChapterMarks`, which the reader calls
   on every chapter render (`web/handlers_read.go:143`) to draw the indicator
   dots. Measured 2026-11-18
   (`2026-1118-1346-deep-look-reliability-performance-usability`) with every
@@ -226,6 +216,28 @@ item yet; items move here from Open when the user decides they are "later".
 Closures before this file existed are recorded in the session docs' bodies.
 The entries below are the ones found done while seeding the file.
 
+- **N-036** · raised `2026-1118-1346-deep-look-reliability-performance-usability` · closed 2026-11-23, `2026-1123-0033-n003-n036-recently-deleted-restore` —
+  A deleted note or sermon could not be brought back. New `/deleted`
+  ("Recently deleted") lists every tombstone, most recently deleted first,
+  each with a Restore button (`POST /notes/:id/restore`,
+  `/sermons/:id/restore`) that lands on the restored item; a repeat click
+  lands there too, and an id with nothing behind it is a 404.
+  `study.RestoreNote`/`RestoreSermon` (`study/trash.go`) clear `deleted_at`
+  and bump `updated_at`, so the next export beats the tombstone file. A
+  sermon deleted mid-draft comes back `drafted` or `outline`, by the rule
+  sync import already applied (now `settledStatus`). The open detail,
+  decided: a restored note keeps only the tags that still exist. A tag
+  deleted since stays deleted, because its delete was its own decision; the
+  page says so and shows each note's surviving tags, and typing the tag
+  back in revives it with its old id. Linked from the notes and sermons
+  lists, both delete boxes, and a builder row whose note is deleted. Tests:
+  `TestRestoreNoteBringsItBackWhole`,
+  `TestRestoredNoteLeavesADeletedTagDeleted`, `TestRestoreSermon`,
+  `TestSettledStatus`, `TestRestorePropagates` (deleted on A, restored on
+  B, back on A), `TestRecentlyDeletedEndToEnd`. With the clock bump removed,
+  the stamp check and the two-machine test both fail. Checked in Chrome on
+  a scratch server: two notes and a sermon listed; Restore opened the note
+  with its passage and both tags.
 - **N-035** · raised `2026-1118-1346-deep-look-reliability-performance-usability` · closed 2026-11-18, `2026-1118-1346-deep-look-reliability-performance-usability` —
   An outline section could not be edited. Heading, point and passage rows
   now carry a pencil that reopens the page with `?edit=<section id>`, which

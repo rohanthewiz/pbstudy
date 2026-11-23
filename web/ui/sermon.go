@@ -37,6 +37,7 @@ func (l SermonsList) Render(b *element.Builder) (x any) {
 			b.T("Name one above, then build its outline from the passages, notes and "),
 			b.T("headings you have already collected."),
 		)
+		renderTrashLink(b, "sermons")
 		return
 	}
 
@@ -55,6 +56,7 @@ func (l SermonsList) Render(b *element.Builder) (x any) {
 			)
 		}),
 	)
+	renderTrashLink(b, "sermons")
 	return
 }
 
@@ -170,7 +172,13 @@ func (v SermonBuilder) renderOutline(b *element.Builder) (x any) {
 						case v.editing(row):
 							v.renderSectionEdit(b, row)
 						case row.Missing:
+							// A note section outlives its note. The note may
+							// still be in Recently deleted (or compaction may
+							// have taken it), so the row points there rather
+							// than promising a restore it cannot check.
 							b.EmClass("empty").T(esc(row.Label))
+							b.T(" ")
+							b.A("href", DeletedURL).T("Recently deleted")
 						case row.Href != "":
 							b.A("href", row.Href).T(esc(row.Label))
 						default:
@@ -406,8 +414,11 @@ func (v SermonBuilder) renderRenameForm(b *element.Builder) (x any) {
 func (v SermonBuilder) renderDangerZone(b *element.Builder) (x any) {
 	b.DetailsClass("danger-zone").R(
 		b.Summary().T("Delete this sermon"),
-		b.PClass("page-sub").T(
-			"The outline and any draft go with it. The notes it referenced are untouched."),
+		b.PClass("page-sub").R(
+			b.T("The outline and any draft go with it, and can be restored from "),
+			b.A("href", DeletedURL).T("Recently deleted"),
+			b.T(". The notes it referenced are untouched."),
+		),
 		b.Form("method", "post", "action", SermonURL(v.Sermon.ID)+"/delete").R(
 			b.Button("type", "submit", "class", "btn btn-danger").T("Delete sermon"),
 		),

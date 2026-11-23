@@ -174,6 +174,7 @@ func (s *Server) registerRoutes() error {
 	s.rweb.Get("/notes/:id/edit", s.handleNoteEdit)
 	s.rweb.Post("/notes/:id", s.handleNoteUpdate)
 	s.rweb.Post("/notes/:id/delete", s.handleNoteDelete)
+	s.rweb.Post("/notes/:id/restore", s.handleNoteRestore)
 
 	// --- tags -------------------------------------------------------------
 	// No create route: tags come into being by being typed into a note.
@@ -197,6 +198,7 @@ func (s *Server) registerRoutes() error {
 	s.rweb.Get("/sermons/:id", s.handleSermonShow)
 	s.rweb.Post("/sermons/:id", s.handleSermonRename)
 	s.rweb.Post("/sermons/:id/delete", s.handleSermonDelete)
+	s.rweb.Post("/sermons/:id/restore", s.handleSermonRestore)
 
 	s.rweb.Post("/sermons/:id/sections", s.handleSectionAdd)
 	s.rweb.Post("/sermons/:id/sections/:sectionId/edit", s.handleSectionEdit)
@@ -212,6 +214,11 @@ func (s *Server) registerRoutes() error {
 	// there is a reader for it. See handleSermonDraftStream.
 	s.rweb.Post("/sermons/:id/draft", s.handleSermonDraft)
 	s.rweb.Get("/sermons/:id/draft/stream", s.handleSermonDraftStream)
+
+	// --- recently deleted -------------------------------------------------
+	// Lists tombstoned notes and sermons. The restores are registered beside
+	// the deletes they undo, above. See study/trash.go.
+	s.rweb.Get("/deleted", s.handleDeleted)
 
 	// --- sync -------------------------------------------------------------
 	// Both are POST-then-redirect: the result is held on the server and shown

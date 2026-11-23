@@ -421,6 +421,21 @@ a.chip:hover { text-decoration: none; border-color: accent; }
   line-height: 1.5;
 }
 
+// Recently deleted. A row is a note-row (same rules between rows) with the
+// Restore button pinned to the right. The title is a span, not a link, since
+// a deleted note has no page; the hover color is cancelled so it does not
+// look clickable.
+.trash-row {
+  display: grid;
+  grid-template-columns: 1fr max-content;
+  align-items: start;
+  gap: 0.8rem;
+}
+.trash-main { min-width: 0; }
+.trash-row .note-title:hover { color: textBright; }
+.trash-when { margin: 0.25rem 0 0; font-size: 0.8rem; color: textDim; }
+.trash-link { margin-top: 0.8rem; }
+
 // The rendered Markdown body. Serif and a reading measure, because a note is
 // prose meant to be read next to scripture, not a form field's contents.
 .note-body {

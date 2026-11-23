@@ -33,6 +33,9 @@ func (l NotesList) Render(b *element.Builder) (x any) {
 			b.Strong().T("New note"),
 			b.T("."),
 		)
+		// Still offered on an empty list: deleting the last note is exactly
+		// when "where did it go" is asked.
+		renderTrashLink(b, "notes")
 		return
 	}
 
@@ -46,6 +49,7 @@ func (l NotesList) Render(b *element.Builder) (x any) {
 			renderNoteSummary(b, n)
 		}),
 	)
+	renderTrashLink(b, "notes")
 	return
 }
 
@@ -143,9 +147,14 @@ func (d NoteDetail) renderAnchors(b *element.Builder) (x any) {
 func (d NoteDetail) renderDangerZone(b *element.Builder) (x any) {
 	b.DetailsClass("danger-zone").R(
 		b.Summary().T("Delete this note"),
-		b.PClass("page-sub").T(
-			"The note is retired rather than erased, so the deletion carries across "+
-				"to your other machines when sync is enabled."),
+		b.PClass("page-sub").R(
+			b.T("The note is retired rather than erased: it can be restored from "),
+			b.A("href", DeletedURL).T("Recently deleted"),
+			b.T(" until "),
+			b.Code().T("pbstudy compact"),
+			b.T(" removes it. The deletion carries across to your other machines "+
+				"when sync is enabled."),
+		),
 		b.Form("method", "post", "action", NoteURL(d.Note.ID)+"/delete").R(
 			b.Button("type", "submit", "class", "btn btn-danger").T("Delete note"),
 		),

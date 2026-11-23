@@ -370,6 +370,25 @@ func SetStatus(db *sql.DB, id, status string) error {
 	return nil
 }
 
+// settledStatus is the status a sermon should carry when it arrives from
+// somewhere no generator could still be running for it: a sync import, or a
+// restore from Recently deleted.
+//
+// "drafting" means a generator is running in THIS process right now. A row
+// that comes back from another machine or out of the tombstone state cannot
+// have one, so keeping "drafting" would leave a sermon that looks perpetually
+// busy. The draft text is the honest evidence of what happened, so it decides
+// between the two settled states. Any other status passes through unchanged.
+func settledStatus(status, draftMD string) string {
+	if status != StatusDrafting && status != "" {
+		return status
+	}
+	if strings.TrimSpace(draftMD) != "" {
+		return StatusDrafted
+	}
+	return StatusOutline
+}
+
 // --- internals -------------------------------------------------------------
 
 // mutateOutline applies edit to a sermon's outline inside one transaction.
