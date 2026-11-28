@@ -40,25 +40,6 @@ Seeded 2026-10-12 from all seven session docs (`2026-0805-1823` through
 
 ## Open
 
-- **N-005** · raised `2026-0805-2048-phase5-sync` · value low
-  Live-tag duplicate files still accumulate, one per machine per name.
-  Compaction clears them once they are *tombstoned* (the orphan branch in
-  `syncer/compact.go`), but a shared live tag keeps its redundant file on every
-  machine. A different cleanup than compaction: remove a file whose id no
-  longer exists anywhere.
-  *Premise corrected 2026-10-14 (`2026-1014-0741-work-next-list-n019-n005-n001`):*
-  that cleanup cannot work for a live tag. The redundant file's id still
-  exists on the machine that minted it (`ApplyTag` keeps both local ids, by
-  design), and export rewrites any local row whose file is missing
-  (`syncer.go`, `doExport`). So deleting it here just makes the other
-  machine write it back on its next pass. The fix that would converge is
-  **id convergence** on a name merge: both machines adopt one deterministic
-  id (say, the lexicographically smaller UUID), re-point `note_tags`, and
-  tombstone the losing id so its file is cleared by compaction. That changes
-  tag identity across machines, which `ApplyTag`'s comment currently argues
-  is unnecessary. **Question for the user:** worth doing for one small file
-  per machine per shared tag, or move this to Non-goals?
-
 - **N-007** · raised `2026-0805-2238-compaction` · value low
   Compaction is per machine and has to be run on each. A machine that has not
   compacted re-exports its tombstone files; the others import and remove them
@@ -187,6 +168,31 @@ item yet; items move here from Open when the user decides they are "later".
   notice. Neither `study/marks.go` nor the handler has changed since the
   measurement. If a render ever does feel slow, the fix is still that cache,
   not a schema change.
+- **N-005** · raised `2026-0805-2048-phase5-sync` · declined 2026-11-27 —
+  Redundant tag files in the sync folder, one per machine that minted its
+  own id for a name. Rarer than first described: it happens only when two
+  machines each create the same tag name before either has synced. A tag
+  created on one machine and synced reaches the other under the same id,
+  because `ApplyTag` inserts the incoming id when no local tag has that
+  name. The cost is bounded: one small file per such name per minting
+  machine, plus one no-op `ApplyTag` per sync pass for each (the name
+  matches, the clock is not newer, nothing is written). It does not grow,
+  and once the tag is deleted the compaction orphan branch
+  (`syncer/compact.go`) removes the file. Deleting the file while the tag
+  is live cannot work: the minting machine still has the row and exports
+  it again (premise corrected 2026-10-14,
+  `2026-1014-0741-work-next-list-n019-n005-n001`). The only fix that
+  converges is **id convergence**: every machine adopts one deterministic id
+  for a name. That costs more than it first looked. The unique index on
+  `tags.name` (`store/schema.go`) rules out keeping the losing id as a
+  tombstone row next to the winner, so the losing machine would have to
+  delete its row, insert the winning id, re-point `note_tags` and remove
+  its file in one transaction. A third machine that had already imported
+  the losing id keeps exporting it until it switches too. That is new code
+  in the subtlest part of sync, needing multi-machine tests, to remove a
+  handful of small files. **Reopen with tag renaming:** `UpdateTagDescrip`'s
+  comment already calls a rename "a merge operation … with the sync
+  engine", and that work would need id convergence anyway.
 - **N-008** · declined `2026-0805-2048-phase5-sync` — Two machines editing the
   same note while both are offline still loses one side (last write wins).
   Accepted for a single user; the snapshots are the net.
