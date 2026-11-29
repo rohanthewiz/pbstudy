@@ -7,6 +7,7 @@
 package cfg
 
 import (
+	"net"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -21,11 +22,25 @@ const (
 	EnvDataDir      = "PBSTUDY_DATA_DIR"
 	EnvSyncDir      = "PBSTUDY_SYNC_DIR"
 	EnvPort         = "PBSTUDY_PORT"
+	EnvBind         = "PBSTUDY_BIND"
+	EnvHosts        = "PBSTUDY_HOSTS"
 	EnvAnthropicKey = "ANTHROPIC_API_KEY"
 )
 
 // Default listen port. 8000 matches the house convention for local Go apps.
 const defaultPort = 8000
+
+// DefaultBind is the interface the server listens on unless PBSTUDY_BIND
+// says otherwise: loopback only.
+//
+// The app has no authentication. Bound to every interface, anyone on the same
+// network (a café, a hotel, an office) could read and delete the notes and
+// spend the API key through the draft endpoint, with no browser involved for
+// the origin check (web/origin.go) to catch. Reading from a phone on the home
+// LAN is still supported; it is one variable away (PBSTUDY_BIND=0.0.0.0) and
+// is a choice made for a known network rather than a default carried onto
+// every network the laptop joins.
+const DefaultBind = "127.0.0.1"
 
 // Config is the resolved runtime configuration, built once at startup.
 type Config struct {
@@ -41,6 +56,18 @@ type Config struct {
 
 	// Port is the local HTTP listen port.
 	Port int
+
+	// Bind is the IP address the server listens on: DefaultBind unless
+	// PBSTUDY_BIND is set. "0.0.0.0" (or "::") means every interface. Always
+	// an IP literal, never a name, so the listen address is not at the mercy
+	// of whatever a resolver says at startup.
+	Bind string
+
+	// ExtraHosts are host names, beyond the built-in ones, that the server
+	// answers to (PBSTUDY_HOSTS, comma-separated, lowercased). For a name the
+	// machine is reached by that it cannot discover itself, such as a router's
+	// "mac.lan" or a Tailscale name. See web/host.go.
+	ExtraHosts []string
 
 	// AnthropicKey enables the optional "Draft with AI" feature. Held in
 	// memory only — never written to a database, an export, or a backup.
@@ -83,6 +110,7 @@ func Load() (Config, error) {
 		SyncDir:      os.Getenv(EnvSyncDir),
 		AnthropicKey: os.Getenv(EnvAnthropicKey),
 		Port:         defaultPort,
+		Bind:         DefaultBind,
 	}
 
 	dataDir := os.Getenv(EnvDataDir)
@@ -112,6 +140,16 @@ func Load() (Config, error) {
 		}
 		c.Port = port
 	}
+
+	if b := strings.TrimSpace(os.Getenv(EnvBind)); b != "" {
+		bind, err := parseBind(b)
+		if err != nil {
+			return c, err
+		}
+		c.Bind = bind
+	}
+
+	c.ExtraHosts = parseHosts(os.Getenv(EnvHosts))
 
 	if c.SyncDir != "" {
 		abs, err := filepath.Abs(c.SyncDir)
@@ -165,7 +203,57 @@ func checkDirsDisjoint(dataDir, syncDir string) error {
 	return nil
 }
 
-// Address is the listen address in the ":port" form rweb expects. The empty
-// host binds all interfaces, which is what makes the app reachable from a
-// phone on the same LAN — a deliberate choice for a personal study tool.
-func (c Config) Address() string { return ":" + strconv.Itoa(c.Port) }
+// parseBind validates PBSTUDY_BIND. Only an IP literal is accepted, plus
+// "localhost" as a convenience that means DefaultBind.
+//
+// A host name is refused rather than resolved: "localhost" can resolve to ::1
+// on one machine and 127.0.0.1 on another, and a typo'd name would otherwise
+// either fail obscurely inside net.Listen or, worse, resolve to something
+// unexpected. An IP says exactly which interface is meant.
+func parseBind(v string) (string, error) {
+	if strings.EqualFold(v, "localhost") {
+		return DefaultBind, nil
+	}
+	// Brackets are tolerated ("[::1]") since that is how an IPv6 address is
+	// usually written next to a port.
+	ip := net.ParseIP(strings.TrimSuffix(strings.TrimPrefix(v, "["), "]"))
+	if ip == nil {
+		return "", serr.New("invalid bind address; want an IP such as 127.0.0.1 or 0.0.0.0",
+			EnvBind, v)
+	}
+	return ip.String(), nil
+}
+
+// parseHosts splits PBSTUDY_HOSTS on commas, trims, lowercases and drops a
+// trailing dot from each name ("mac.lan." and "mac.lan" are the same name to a
+// resolver, so they must be the same name to the allowlist). Empty entries are
+// dropped, so a stray comma is harmless.
+func parseHosts(v string) []string {
+	var out []string
+	for _, h := range strings.Split(v, ",") {
+		h = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(h)), ".")
+		if h != "" {
+			out = append(out, h)
+		}
+	}
+	return out
+}
+
+// Address is the listen address, "host:port", handed to net.Listen by rweb.
+// JoinHostPort brackets an IPv6 bind ("[::]:8000").
+func (c Config) Address() string {
+	bind := c.Bind
+	if bind == "" {
+		// A Config built by hand (tests) without a Bind gets the safe default,
+		// not the empty host, which would mean every interface.
+		bind = DefaultBind
+	}
+	return net.JoinHostPort(bind, strconv.Itoa(c.Port))
+}
+
+// LoopbackOnly reports whether the server is reachable only from this
+// machine. Used to decide whether startup warns that it is exposed.
+func (c Config) LoopbackOnly() bool {
+	ip := net.ParseIP(c.Bind)
+	return c.Bind == "" || (ip != nil && ip.IsLoopback())
+}

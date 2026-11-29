@@ -49,6 +49,8 @@ type Server struct {
 	// sync directory is configured — sync is optional, and every handler that
 	// touches it checks first rather than the app refusing to start.
 	sync *syncer.Syncer
+	// hosts is the set of names the server answers to. See host.go.
+	hosts hostAllowlist
 	// lastSync holds the report from the most recent manual run (and the
 	// result of the most recent backup) so the settings page can show it after
 	// the POST's redirect. Guarded because a debounced export and a request
@@ -85,9 +87,13 @@ func New(conf cfg.Config, st *store.Store, sync *syncer.Syncer) (*Server, error)
 		drafts:     newDraftJobs(),
 		draftStall: defaultDraftStall,
 		sync:       sync,
+		hosts:      newHostAllowlist(conf.ExtraHosts),
 	}
 
 	s.rweb.Use(rweb.RequestInfo)
+	// First of the guards: a request for a name that is not ours (DNS
+	// rebinding) is refused before anything reads or writes. See host.go.
+	s.rweb.Use(s.guardHost)
 	// Before syncOnWrite, so a refused request never reaches a handler and
 	// never schedules an export. See origin.go.
 	s.rweb.Use(s.guardCrossOrigin)
@@ -124,6 +130,18 @@ func (s *Server) syncOnWrite(ctx rweb.Context) error {
 func (s *Server) Run() error {
 	logger.Info("pbstudy listening", "address", s.cfg.Address(),
 		"dataDir", s.cfg.DataDir)
+	// Say which side of the N-027 trade-off this run is on. Loopback is the
+	// default, so the hint is how to reach it from a phone; anything else is
+	// a deliberate choice, but one worth a warning on every start, since the
+	// laptop may since have joined a network the choice was not made for.
+	if s.cfg.LoopbackOnly() {
+		logger.Info("reachable from this machine only; set " + cfg.EnvBind +
+			"=0.0.0.0 to open it to the local network")
+	} else {
+		logger.Warn("reachable from the network with no login: anyone who can reach "+
+			"this port can read and change the notes and use the AI draft",
+			cfg.EnvBind, s.cfg.Bind)
+	}
 	if err := s.rweb.Run(); err != nil {
 		return serr.Wrap(err, "server stopped")
 	}

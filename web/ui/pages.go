@@ -94,11 +94,15 @@ func (d Dashboard) renderBooks(b *element.Builder, testament, label string) (x a
 // buttons on this page are not configuration: they are actions against the
 // state it describes.
 type Settings struct {
-	DataDir      string
-	BibleDBPath  string
-	StudyDBPath  string
-	SyncDir      string
-	Port         int
+	DataDir     string
+	BibleDBPath string
+	StudyDBPath string
+	SyncDir     string
+	Port        int
+	// Address is the full listen address (bind IP and port). It supersedes
+	// Port on the page, since which interface is bound matters as much as
+	// the port: 127.0.0.1 is this machine only, 0.0.0.0 is the whole network.
+	Address      string
 	AIEnabled    bool
 	Translations []bible.Translation
 	VerseCounts  map[string]int
@@ -147,7 +151,13 @@ func (s Settings) Render(b *element.Builder) (x any) {
 			kv(b, "Scripture cache", s.BibleDBPath),
 			kv(b, "Study database", s.StudyDBPath),
 			kv(b, "Sync directory", orNone(s.SyncDir)),
-			kv(b, "Listen port", itoa(s.Port)),
+			b.Wrap(func() {
+				if s.Address == "" {
+					kv(b, "Listen port", itoa(s.Port))
+					return
+				}
+				kv(b, "Listen address", s.Address)
+			}),
 		),
 	)
 

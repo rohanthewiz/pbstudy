@@ -110,6 +110,10 @@ Environment:
   PBSTUDY_DATA_DIR    where the databases live      (default ~/.pbstudy)
   PBSTUDY_SYNC_DIR    sync/backup directory         (default: sync disabled)
   PBSTUDY_PORT        HTTP listen port              (default 8000)
+  PBSTUDY_BIND        listen IP; 0.0.0.0 opens it to
+                      the local network, no login   (default 127.0.0.1)
+  PBSTUDY_HOSTS       extra host names to answer to,
+                      comma-separated (e.g. mac.lan)
   ANTHROPIC_API_KEY   enables AI sermon drafting    (optional)
 
 The sync directory must not contain, or live inside, the data directory:

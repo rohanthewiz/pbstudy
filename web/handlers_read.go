@@ -325,6 +325,7 @@ func (s *Server) handleSettings(ctx rweb.Context) error {
 			StudyDBPath:  s.cfg.StudyDBPath(),
 			SyncDir:      s.cfg.SyncDir,
 			Port:         s.cfg.Port,
+			Address:      s.cfg.Address(),
 			AIEnabled:    s.cfg.AIEnabled(),
 			Translations: downloaded,
 			VerseCounts:  counts,

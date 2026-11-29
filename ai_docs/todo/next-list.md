@@ -40,18 +40,6 @@ Seeded 2026-10-12 from all seven session docs (`2026-0805-1823` through
 
 ## Open
 
-- **N-027** · raised `2026-1118-1346-deep-look-reliability-performance-usability` · value medium
-  *Reliability; a decision.* The server binds every interface with no
-  authentication (`cfg.Address` returns `":port"`, deliberately, for
-  reading from a phone on the LAN). On a shared network anyone can read and
-  delete the notes and spend the API key through the draft endpoint. N-026
-  does not cover this: these are direct requests, not a browser being
-  tricked. Options: (a) bind `127.0.0.1` by default and add
-  `PBSTUDY_BIND=0.0.0.0` for LAN use; (b) keep the default and add the
-  variable for people who want loopback only; (c) leave it. Related: with a
-  name-based `Host` allowlist, DNS rebinding could also be shut out.
-  **Question for the user:** which default?
-
 - **N-029** · raised `2026-1118-1346-deep-look-reliability-performance-usability` · value medium
   *Reliability; a decision.* Snapshots are the stated safety net for N-008,
   but one is written only when the user presses the button or runs
@@ -238,6 +226,20 @@ item yet; items move here from Open when the user decides they are "later".
 Closures before this file existed are recorded in the session docs' bodies.
 The entries below are the ones found done while seeding the file.
 
+- **N-027** · raised `2026-1118-1346-deep-look-reliability-performance-usability` · closed 2026-11-28, `2026-1128-2116-n027-loopback-bind-host-allowlist` —
+  The server bound every interface with no login. The user chose (a): it now
+  listens on `127.0.0.1` by default. `PBSTUDY_BIND` (an IP literal, or
+  `localhost`) opens it up, e.g. `0.0.0.0` for a phone on the LAN. Startup
+  logs which mode is on, and warns when it is not loopback. The settings page
+  shows the full listen address. The user also chose the Host allowlist: new
+  `web/host.go` runs before the origin guard on every method. It answers 421
+  unless `Host` is empty, an IP literal, `localhost`, the machine's host name
+  (bare and `.local`), or a name in the new `PBSTUDY_HOSTS`. Tests: tables
+  for `parseBind`, `Address`/`LoopbackOnly`, `Load` and the allowlist, plus a
+  real-server test (GET and POST with a foreign Host get 421, by IP and by
+  localhost get through), which fails with the middleware removed. Real binary:
+  listens on `127.0.0.1` only by default, LAN IP refused; with `0.0.0.0` the LAN
+  IP and host name answer and a foreign Host gets 421.
 - **N-036** · raised `2026-1118-1346-deep-look-reliability-performance-usability` · closed 2026-11-23, `2026-1123-0033-n003-n036-recently-deleted-restore` —
   A deleted note or sermon could not be brought back. New `/deleted`
   ("Recently deleted") lists every tombstone, most recently deleted first,

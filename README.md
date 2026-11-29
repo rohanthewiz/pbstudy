@@ -86,10 +86,19 @@ Everything comes from the environment; there is no config file.
 | `PBSTUDY_DATA_DIR` | `~/.pbstudy` | where the databases live |
 | `PBSTUDY_SYNC_DIR` | *(unset)* | sync and backup directory |
 | `PBSTUDY_PORT` | `8000` | HTTP listen port |
+| `PBSTUDY_BIND` | `127.0.0.1` | listen IP; `0.0.0.0` opens it to the local network (no login) |
+| `PBSTUDY_HOSTS` | *(unset)* | extra host names to answer to, comma-separated |
 | `ANTHROPIC_API_KEY` | *(unset)* | enables AI sermon drafting |
 
 The API key is held in memory only. It is never written to a database, an
 export, or a backup, and the drafting UI is hidden entirely when it is unset.
+
+To read on a phone on the same Wi-Fi, start it with `PBSTUDY_BIND=0.0.0.0`
+and open `http://<this machine's IP>:8000`. There is no login, so anyone on
+that network can then read and change the notes and run AI drafts on your key.
+Do this on a network you trust, not a café's. By IP address, `localhost` and
+the machine's own host name (bare or `.local`) all work. Any other name, such
+as a router's `mac.lan`, has to be added to `PBSTUDY_HOSTS`.
 
 ### Getting around
 
@@ -375,8 +384,18 @@ submitting a form to `http://localhost:8000`. Every state-changing request
 browser's own account of where it came from (`Sec-Fetch-Site`, then `Origin`
 against `Host`) and refused with a 403 when that is not pbstudy itself. Scripts
 and `curl`, which send neither header, are unaffected. This is not
-authentication: the server still listens on every interface, so anyone who can
-reach the port directly can use it.
+authentication. Anyone who can reach the port can use it, which is why the
+server listens on `127.0.0.1` unless `PBSTUDY_BIND` says otherwise.
+
+### Requests for other host names are refused
+
+The origin check trusts the browser, and DNS rebinding fools the browser. A
+hostile page's domain is repointed at `127.0.0.1` after the page loads. Its
+requests then count as same-origin, and the page can read what comes back.
+What it cannot change is the `Host` header, which still names the attacker's
+domain. So every request, GET included, must name the server by IP address,
+`localhost`, the machine's host name, or a name in `PBSTUDY_HOSTS`. Any other
+name gets a plain-text 421.
 
 ### Scripture storage
 
