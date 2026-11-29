@@ -40,17 +40,6 @@ Seeded 2026-10-12 from all seven session docs (`2026-0805-1823` through
 
 ## Open
 
-- **N-020** · raised `2026-1014-0741-work-next-list-n019-n005-n001` · value low
-  Sonnet 5.5's safety classifiers can decline a request (`stop_reason:
-  "refusal"`). `ai/draft.go` already reports that as a user-facing error
-  rather than an empty draft. The API also offers server-side fallbacks
-  (beta `server-side-fallback-2026-07-01` + `fallbacks: "default"`), which
-  re-serve a declined request on another model inside the same call. Not
-  added with N-019 because it adds a beta header to a hand-rolled client and
-  changes how a refusal is billed. A sermon draft is unlikely to trip a
-  classifier, so this matters only if refusals are ever seen (N-004's live
-  run would be the first chance).
-
 - **N-027** · raised `2026-1118-1346-deep-look-reliability-performance-usability` · value medium
   *Reliability; a decision.* The server binds every interface with no
   authentication (`cfg.Address` returns `":port"`, deliberately, for
@@ -227,6 +216,22 @@ item yet; items move here from Open when the user decides they are "later".
   second look. Since 2026-10-14 (N-017), `compact` ends every real pass by
   compacting the file, but it still requires a sync directory, so there is
   no database-only mode.
+- **N-020** · raised `2026-1014-0741-work-next-list-n019-n005-n001` ·
+  declined 2026-11-28, `2026-1128-2105-n020-decline-refusal-fallback` —
+  Server-side refusal fallback for sermon drafts
+  (beta `server-side-fallback-2026-07-01` with `fallbacks: "default"`).
+  Declined by the user. For Sonnet 5.5, the
+  `"default"` form retries only `cyber` and `frontier_llm` declines (on
+  Sonnet 5). A sermon draft is almost never either. It does not retry
+  `general_harms`, `bio` or `reasoning_extraction`, and `general_harms` is
+  the one category a sermon could plausibly trip, for example on a passage
+  about violence. So the fallback does not cover the refusal this app could
+  actually see. Meanwhile the beta header would sit on a hand-rolled client
+  whose `anthropic-version` is pinned so behaviour cannot change without a
+  code change, and a retired beta would 400 every draft. A refusal stays what
+  `ai/draft.go` makes it today: a user-facing error, not an empty draft.
+  **Reopen if** drafts are ever declined in `cyber` or `frontier_llm`, or if
+  the `"default"` routing for Sonnet 5.5 grows to cover `general_harms`.
 
 ## Closed
 
