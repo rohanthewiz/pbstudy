@@ -135,6 +135,12 @@ func cmdServe(conf cfg.Config, st *store.Store) error {
 		return err
 	}
 	if sync != nil {
+		// Daily snapshot, taken BEFORE the import below. The import is the
+		// one step at startup that rewrites rows on the say-so of files the
+		// other machine wrote, and it is where N-008's offline-edit loss
+		// happens; a snapshot taken after it would already hold the loss.
+		autoBackup(conf, st, time.Now())
+
 		// Import before the first page is served: whatever the sync daemon
 		// delivered while this app was closed should already be here when the
 		// user opens the notes list, not one manual button-press later.
@@ -185,6 +191,10 @@ func cmdServe(conf cfg.Config, st *store.Store) error {
 	// would otherwise kill the process before run()'s deferred st.Close().
 	installShutdownFlush(sync, st)
 
+	if sync != nil {
+		go backupWhileRunning(conf, st)
+	}
+
 	srv, err := web.New(conf, st, sync)
 	if err != nil {
 		return err
@@ -193,6 +203,54 @@ func cmdServe(conf cfg.Config, st *store.Store) error {
 	fmt.Printf("pbstudy serving on http://localhost:%d  (data: %s)\n",
 		conf.Port, conf.DataDir)
 	return srv.Run()
+}
+
+// backupCheckEvery is how often a running serve asks whether the newest
+// snapshot has reached store.BackupMaxAge.
+//
+// It is an hour rather than the 24h the policy is stated in, for two reasons.
+// A laptop sleeps: a 24h ticker counts wall time loosely across sleep, so the
+// snapshot would drift later and later. Also, the folder is shared: if the
+// other machine took one mid-day, this one should wait 24h from that, not
+// from its own start. Checking hourly means a snapshot is at most an hour
+// late, and the check itself is one directory listing.
+const backupCheckEvery = time.Hour
+
+// autoBackup applies the snapshot policy once: take one if the newest in the
+// sync folder's backups directory is at least store.BackupMaxAge old, then
+// prune to store.BackupKeep.
+//
+// Failures are logged and swallowed. A snapshot that could not be written is
+// not a reason to refuse to open the user's database or to stop serving it;
+// the settings page still lists what snapshots exist, so a run of failures
+// shows there as a list that stops growing.
+func autoBackup(conf cfg.Config, st *store.Store, now time.Time) {
+	dir := conf.SyncBackupsDir()
+	path, err := st.EnsureRecentBackup(dir, store.BackupMaxAge, now)
+	if err != nil {
+		logger.LogErr(err, "automatic snapshot failed", "dir", dir)
+	}
+	if path != "" {
+		fmt.Printf("Snapshot: %s\n", path)
+	}
+}
+
+// backupWhileRunning re-applies the snapshot policy every backupCheckEvery
+// for as long as the process lives. serve can stay up for weeks, and a
+// startup-only check would take no snapshot in all that time.
+//
+// There is no stop channel: the process ends through installShutdownFlush's
+// os.Exit, which ends this goroutine with it. A check that is mid-snapshot at
+// that moment never leaves a partial study-<stamp>.bytdb: btypedb's Backup
+// streams into <dest>.backup-tmp and renames only once it is complete. It
+// can leave that temp file, since os.Exit skips btypedb's deferred cleanup;
+// store.PruneBackups sweeps such orphans on a later pass.
+func backupWhileRunning(conf cfg.Config, st *store.Store) {
+	t := time.NewTicker(backupCheckEvery)
+	defer t.Stop()
+	for now := range t.C {
+		autoBackup(conf, st, now)
+	}
 }
 
 // openSyncer builds the syncer, or returns nil when no sync directory is
@@ -444,11 +502,17 @@ func cmdDownload(st *store.Store, args []string) error {
 // safe to place in a synced directory.
 func cmdBackup(conf cfg.Config, st *store.Store, args []string) error {
 	dest := ""
+	// prune is set only for the default destination. A directory named on
+	// the command line is the user's own (an external drive, an archive
+	// folder), and nothing in it is deleted; retention applies only to the
+	// shared sync folder it was written for (store.BackupKeep).
+	prune := false
 	switch {
 	case len(args) > 0:
 		dest = args[0]
 	case conf.SyncEnabled():
-		dest = conf.SyncDir + "/backups"
+		dest = conf.SyncBackupsDir()
+		prune = true
 	default:
 		return serr.New("no backup destination",
 			"hint", "pass a directory, or set "+cfg.EnvSyncDir)
@@ -460,5 +524,18 @@ func cmdBackup(conf cfg.Config, st *store.Store, args []string) error {
 	}
 
 	fmt.Printf("Study database snapshot written to %s\n", path)
+
+	if prune {
+		removed, err := store.PruneBackups(dest, store.BackupKeep)
+		if len(removed) > 0 {
+			fmt.Printf("Removed %d older snapshot(s); the newest %d are kept\n",
+				len(removed), store.BackupKeep)
+		}
+		if err != nil {
+			// The snapshot asked for was written, so this is not the
+			// command's failure; say so and exit cleanly.
+			logger.LogErr(err, "older snapshots could not be pruned", "dir", dest)
+		}
+	}
 	return nil
 }

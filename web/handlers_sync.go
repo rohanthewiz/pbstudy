@@ -10,6 +10,7 @@ import (
 	"github.com/rohanthewiz/logger"
 	"github.com/rohanthewiz/rweb"
 
+	"github.com/rohanthewiz/pbstudy/store"
 	"github.com/rohanthewiz/pbstudy/syncer"
 	"github.com/rohanthewiz/pbstudy/web/ui"
 )
@@ -56,6 +57,13 @@ func (s *Server) handleBackup(ctx rweb.Context) error {
 		outcome.Problem = "The snapshot could not be written: " + err.Error()
 	} else {
 		outcome.Backup = path
+		// The button writes into the shared backups folder, so it is held to
+		// the same retention as serve's daily snapshot (store.BackupKeep). A
+		// prune failure is logged, not shown: the snapshot the user asked for
+		// was written, and that is what the page reports.
+		if _, perr := store.PruneBackups(dest, store.BackupKeep); perr != nil {
+			logger.LogErr(perr, "backup written, but older snapshots could not be pruned", "dir", dest)
+		}
 	}
 	s.setLastSync(outcome)
 
@@ -87,6 +95,7 @@ func (s *Server) syncStatus() ui.SyncStatus {
 	}
 
 	st.Backups = recentBackups(s.cfg.SyncBackupsDir(), 5)
+	st.BackupsKept = store.BackupKeep
 
 	out := s.lastSyncOutcome()
 	if out.At.IsZero() {

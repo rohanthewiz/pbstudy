@@ -161,7 +161,9 @@ func (s *Store) BackupStudy(destDir string) (string, error) {
 
 	// Colons are legal on the filesystems we care about but make paths
 	// awkward to type and illegal on FAT/exFAT sync volumes.
-	stamp := time.Now().UTC().Format("20060102-150405")
+	// The layout is shared with NewestBackup, which reads the age back out of
+	// the name (see backups.go).
+	stamp := time.Now().UTC().Format(backupStampLayout)
 	dest := filepath.Join(destDir, "study-"+stamp+".bytdb")
 
 	if err := eng.Backup(dest); err != nil {

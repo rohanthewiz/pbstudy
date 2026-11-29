@@ -36,19 +36,9 @@ Seeded 2026-10-12 from all seven session docs (`2026-0805-1823` through
   section** (Closed, Non-goals, or a move between the three).
 - **Open, Validate and Roadmap stay in ID order.** Never renumber.
 
-**Next ID:** N-039
+**Next ID:** N-040
 
 ## Open
-
-- **N-029** · raised `2026-1118-1346-deep-look-reliability-performance-usability` · value medium
-  *Reliability; a decision.* Snapshots are the stated safety net for N-008,
-  but one is written only when the user presses the button or runs
-  `pbstudy backup`, and none is ever removed, so the synced backups folder
-  either stays empty or grows forever. Proposal: `serve` writes a snapshot
-  at startup when the newest one is more than a day old, and keeps the
-  newest N files that match its own `study-<stamp>.bytdb` naming.
-  **Question for the user:** is automatic pruning in the sync folder
-  acceptable, and how many to keep (14 suggested)?
 
 - **N-030** · raised `2026-1118-1346-deep-look-reliability-performance-usability` · value low
   *Usability.* Restoring a snapshot is undocumented, and it fights sync. The
@@ -91,6 +81,16 @@ Seeded 2026-10-12 from all seven session docs (`2026-0805-1823` through
   *Usability.* The AI draft can be read only on the builder page. Both
   exports are the outline; the draft, the thing that was paid for, has no
   download. Fix: `/sermons/:id/draft.md` and a button beside the draft.
+
+- **N-039** · raised `2026-1128-2126-n029-snapshot-retention` · value low
+  *Reliability.* Two snapshots taken in the same second get the same
+  `study-<stamp>.bytdb` name, and the second replaces the first (seen running
+  `pbstudy backup` twice in a row). Nothing is lost today: both copies are of
+  the same database moments apart. Two machines sharing the backups folder
+  could still collide, and the sync daemon would make a conflict copy that
+  pruning does not recognise. Possible fixes: refuse an existing destination
+  and retry on the next second, or add sub-second digits or a host tag to the
+  name (`backupNameRE` and `backupStampLayout` would have to change with it).
 
 ## Validate
 
@@ -226,6 +226,22 @@ item yet; items move here from Open when the user decides they are "later".
 Closures before this file existed are recorded in the session docs' bodies.
 The entries below are the ones found done while seeding the file.
 
+- **N-029** · raised `2026-1118-1346-deep-look-reliability-performance-usability` · closed 2026-11-28, `2026-1128-2126-n029-snapshot-retention` —
+  Snapshots were written only on demand and never removed. The user chose to
+  prune automatically, keep 14, prune manual snapshots by the same rule, and
+  check at startup and while running. New `store/backups.go`:
+  `EnsureRecentBackup` snapshots when the newest `study-<stamp>.bytdb` is at
+  least `BackupMaxAge` (24h) old, judged by the stamp in the name and not
+  the mtime (a sync daemon resets mtime). `PruneBackups` keeps the newest
+  `BackupKeep` (14), touches only names matching BackupStudy's own pattern,
+  and removes `.backup-tmp` orphans older than a finished snapshot. `serve`
+  runs the policy before the startup sync import, then hourly. The settings
+  button and a default-folder `pbstudy backup` prune afterwards. An explicit
+  `pbstudy backup <dir>` never prunes. The settings page and README state the
+  retention. Tests cover foreign files left alone, keep floor of 1, temp
+  orphans, a missing folder, name-based age and the full take/skip/take/prune
+  cycle on a real store. Real binary: 16 old placeholders + 1 new → 14, second
+  start skipped, explicit dir untouched.
 - **N-027** · raised `2026-1118-1346-deep-look-reliability-performance-usability` · closed 2026-11-28, `2026-1128-2116-n027-loopback-bind-host-allowlist` —
   The server bound every interface with no login. The user chose (a): it now
   listens on `127.0.0.1` by default. `PBSTUDY_BIND` (an IP literal, or

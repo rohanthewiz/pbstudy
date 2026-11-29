@@ -246,6 +246,17 @@ start. **Sync now**
 and **Back up the study database** on the settings page are there for when you
 want to force the issue, and `pbstudy sync` does the same thing from a script.
 
+Snapshots are automatic too. `serve` writes one into `<sync>/backups` when the
+newest there is a day old or more: at startup (before the sync import, so it
+holds the state before anything the other machine sent), and then hourly
+while it keeps running. After any snapshot into that folder (automatic, the
+settings button, or a plain `pbstudy backup`), only the newest **14**
+`study-<ts>.bytdb` files are kept. The folder is shared, so that counts every
+machine's snapshots: about two weeks with one machine, about one with two.
+Only names pbstudy writes itself are ever deleted, so a snapshot renamed to
+anything else stays. Nothing is pruned in a folder given to `pbstudy backup
+<dir>`. To keep a snapshot for good, copy it out of the sync folder.
+
 Conflicts are settled last-writer-wins, per row, on the `updatedAt` clock: the
 newer of the file and the row overwrites the other, and neither side has to have
 seen the other before. Deletes travel as tombstones rather than as absences —

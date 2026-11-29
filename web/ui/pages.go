@@ -124,6 +124,9 @@ type SyncStatus struct {
 	LastBackup   string
 
 	Backups []BackupFile
+	// BackupsKept is the retention count (store.BackupKeep), passed in
+	// rather than imported so the view layer stays free of store.
+	BackupsKept int
 }
 
 // SyncEntityLine is one entity's row in the report.
@@ -354,6 +357,13 @@ func (s Settings) renderBackups(b *element.Builder) (x any) {
 			}),
 		),
 		b.PClass("page-sub").R(
+			// Retention is stated here because pruning deletes files in a
+			// folder the user can see; a snapshot that disappears without
+			// explanation reads as data loss. The policy is in
+			// store/backups.go.
+			b.T("One is taken automatically each day pbstudy runs, and the newest "+itoa(s.Sync.BackupsKept)+" in "),
+			b.T("this folder are kept, counting every machine's. To keep one for good, copy "),
+			b.T("it out of the sync folder. "),
 			b.T("A snapshot is a whole copy of the study database, safe to hand to a sync "),
 			b.T("service. To restore one, stop pbstudy, put the file in the data directory "),
 			b.T("as "),
