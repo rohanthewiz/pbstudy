@@ -40,12 +40,6 @@ Seeded 2026-10-12 from all seven session docs (`2026-0805-1823` through
 
 ## Open
 
-- **N-007** · raised `2026-0805-2238-compaction` · value low
-  Compaction is per machine and has to be run on each. A machine that has not
-  compacted re-exports its tombstone files; the others import and remove them
-  again next pass. Bounded churn, converges once both compact, and what comes
-  back is a tombstone, invisible to every read in `study/`.
-
 - **N-020** · raised `2026-1014-0741-work-next-list-n019-n005-n001` · value low
   Sonnet 5.5's safety classifiers can decline a request (`stop_reason:
   "refusal"`). `ai/draft.go` already reports that as a user-facing error
@@ -193,6 +187,23 @@ item yet; items move here from Open when the user decides they are "later".
   handful of small files. **Reopen with tag renaming:** `UpdateTagDescrip`'s
   comment already calls a rename "a merge operation … with the sync
   engine", and that work would need id convergence anyway.
+- **N-007** · raised `2026-0805-2238-compaction` · declined 2026-11-28,
+  `2026-1128-2059-n007-decline-auto-compaction` —
+  Compaction is per machine, so until every machine has run it, one that has
+  not keeps re-exporting the tombstone files the others removed. The others
+  import each one back as a tombstone row, and their next compaction removes
+  it again. Re-checked 2026-11-28: still exactly as documented in
+  `syncer/compact.go`, and `TestCompactRemovesExpiredTombstones` covers it
+  end to end (B re-exports, A re-imports, both settle with nothing moving
+  once both have compacted). The churn is bounded by the stale machine's
+  expired tombstones, never brings back live data, and stops when that
+  machine compacts. The one fix that removes it is compacting without being
+  asked (say, on `serve` startup), and N-011 already turned that down: the
+  retention window is the user's call. Automatic compaction would also
+  expose a user who never compacts to the offline-past-retention hazard
+  that the manual command keeps away from them. Skipping old tombstone
+  files with no local row on import would stop the row coming back, but the
+  file would still churn through the orphan branch, so it buys nothing.
 - **N-008** · declined `2026-0805-2048-phase5-sync` — Two machines editing the
   same note while both are offline still loses one side (last write wins).
   Accepted for a single user; the snapshots are the net.
