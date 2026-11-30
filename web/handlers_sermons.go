@@ -14,9 +14,12 @@ import (
 	"github.com/rohanthewiz/pbstudy/web/ui"
 )
 
-// handleSermons renders the sermons index.
+// handleSermons renders the sermons index: the newest DefaultSermonLimit, or
+// all of them with ?all=1. Sermons are not covered by search, so the "show
+// all" link the page offers when capped is the only way to an older one.
 func (s *Server) handleSermons(ctx rweb.Context) error {
-	sermons, err := study.ListSermons(s.store.Study, 0)
+	limit := listLimit(ctx, study.DefaultSermonLimit)
+	sermons, err := study.ListSermons(s.store.Study, limit)
 	if err != nil {
 		return s.studyUnavailable(ctx, err)
 	}
@@ -25,7 +28,10 @@ func (s *Server) handleSermons(ctx rweb.Context) error {
 		Title:       "Sermons",
 		Active:      ui.NavSermons,
 		Translation: s.defaultTranslation(),
-		Body:        ui.SermonsList{Sermons: sermons},
+		Body: ui.SermonsList{
+			Sermons: sermons,
+			Total:   s.listTotal(len(sermons), limit, study.CountSermons, "sermons"),
+		},
 	})
 }
 
@@ -476,8 +482,15 @@ func (s *Server) renderSermonEditing(ctx rweb.Context, sermon study.Sermon,
 	// The picker offers every live note. A study database large enough for that
 	// to be unwieldy is also one where the notes list and search are the way in,
 	// and this select is not the place to reinvent either.
-	knownNotes, err := study.ListNotes(s.store.Study, 0)
+	//
+	// Titles only, and uncapped. It once went through ListNotes, which loaded
+	// every body, anchor and tag to print a title, and which silently stopped
+	// at DefaultNoteLimit, so note 501 could not be added from here at all.
+	// A failed read leaves the picker empty rather than failing the page: the
+	// outline above it is what the page is for.
+	knownNotes, err := study.NoteTitles(s.store.Study)
 	if err != nil {
+		logger.LogErr(err, "cannot list notes for the sermon picker", "sermon", sermon.ID)
 		knownNotes = nil
 	}
 

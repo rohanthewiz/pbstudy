@@ -72,3 +72,24 @@ func placeholders(ids []string) (string, []any) {
 	}
 	return string(list), args
 }
+
+// NoLimit asks a list query for every live row instead of the default cap.
+//
+// The list functions already treat zero as "use the default", so "no cap at
+// all" needs a value of its own. It is negative so that the zero value of an
+// int keeps meaning the safe, capped list.
+const NoLimit = -1
+
+// limitClause turns a list function's limit into the tail of its query.
+//
+// The list queries are otherwise fixed strings with no parameters, so the
+// LIMIT is the only bound value and is always $1. A negative limit (NoLimit)
+// drops the clause rather than binding a huge number: "every row" is then
+// said in SQL rather than approximated by a sentinel the engine has to
+// compare against. Callers resolve zero to their default before calling.
+func limitClause(limit int) (string, []any) {
+	if limit < 0 {
+		return "", nil
+	}
+	return " LIMIT $1", []any{limit}
+}

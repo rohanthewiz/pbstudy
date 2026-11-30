@@ -12,9 +12,12 @@ import (
 	"github.com/rohanthewiz/pbstudy/web/ui"
 )
 
-// handleNotes renders the notes index.
+// handleNotes renders the notes index: the newest DefaultNoteLimit notes, or
+// all of them with ?all=1. When the cap hides anything, the page says how
+// much (see listTotal).
 func (s *Server) handleNotes(ctx rweb.Context) error {
-	notes, err := study.ListNotes(s.store.Study, 0)
+	limit := listLimit(ctx, study.DefaultNoteLimit)
+	notes, err := study.ListNotes(s.store.Study, limit)
 	if err != nil {
 		return s.studyUnavailable(ctx, err)
 	}
@@ -25,6 +28,7 @@ func (s *Server) handleNotes(ctx rweb.Context) error {
 		Translation: s.defaultTranslation(),
 		Body: ui.NotesList{
 			Notes:       notes,
+			Total:       s.listTotal(len(notes), limit, study.CountNotes, "notes"),
 			Translation: s.defaultTranslation(),
 		},
 	})

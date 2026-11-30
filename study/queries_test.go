@@ -211,3 +211,120 @@ func TestNotesForTag(t *testing.T) {
 		}
 	}
 }
+
+// TestListLimits pins the three meanings a list limit can have: a positive
+// number caps the list at the newest that many, zero is the package default,
+// and NoLimit returns every live row. The web index pages rely on the third
+// for their "show all" link and on the first to know when to say the list is
+// capped, so both ends are checked for notes and for sermons.
+//
+// A deleted row is seeded each time so "every live row" is tested as
+// "every live row" and not "every row".
+func TestListLimits(t *testing.T) {
+	db := openSyncTestDB(t)
+
+	var noteIDs []string
+	for _, title := range []string{"First", "Second", "Third"} {
+		noteIDs = append(noteIDs, seedNote(t, db, NoteDraft{Title: title, BodyMD: title}))
+	}
+	gone := seedNote(t, db, NoteDraft{Title: "Deleted", BodyMD: "gone"})
+	if err := DeleteNote(db, gone); err != nil {
+		t.Fatalf("DeleteNote() error: %v", err)
+	}
+
+	capped, err := ListNotes(db, 2)
+	if err != nil {
+		t.Fatalf("ListNotes(2) error: %v", err)
+	}
+	if len(capped) != 2 {
+		t.Errorf("ListNotes(2) returned %d notes, want 2", len(capped))
+	}
+	assertNewestFirst(t, capped, "ListNotes(2)")
+
+	all, err := ListNotes(db, NoLimit)
+	if err != nil {
+		t.Fatalf("ListNotes(NoLimit) error: %v", err)
+	}
+	if len(all) != 3 {
+		t.Errorf("ListNotes(NoLimit) returned %d notes, want the 3 live ones", len(all))
+	}
+	assertNewestFirst(t, all, "ListNotes(NoLimit)")
+
+	def, err := ListNotes(db, 0)
+	if err != nil {
+		t.Fatalf("ListNotes(0) error: %v", err)
+	}
+	if len(def) != 3 {
+		t.Errorf("ListNotes(0) returned %d notes, want 3 (default cap is far above that)", len(def))
+	}
+
+	var sermonIDs []string
+	for _, title := range []string{"One", "Two", "Three"} {
+		id, err := CreateSermon(db, title)
+		if err != nil {
+			t.Fatalf("CreateSermon(%q) error: %v", title, err)
+		}
+		sermonIDs = append(sermonIDs, id)
+	}
+	if err := DeleteSermon(db, sermonIDs[0]); err != nil {
+		t.Fatalf("DeleteSermon() error: %v", err)
+	}
+
+	cappedSermons, err := ListSermons(db, 1)
+	if err != nil {
+		t.Fatalf("ListSermons(1) error: %v", err)
+	}
+	if len(cappedSermons) != 1 {
+		t.Errorf("ListSermons(1) returned %d sermons, want 1", len(cappedSermons))
+	}
+	allSermons, err := ListSermons(db, NoLimit)
+	if err != nil {
+		t.Fatalf("ListSermons(NoLimit) error: %v", err)
+	}
+	if len(allSermons) != 2 {
+		t.Errorf("ListSermons(NoLimit) returned %d sermons, want the 2 live ones", len(allSermons))
+	}
+}
+
+// TestNoteTitles: the picker query returns every live note, id and title
+// matching, newest first, and leaves out the deleted. The recency order is
+// what puts a just-written note at the top of the sermon builder's select.
+func TestNoteTitles(t *testing.T) {
+	db := openSyncTestDB(t)
+
+	want := map[string]string{}
+	for _, title := range []string{"Grace", "Faith", "Hope"} {
+		want[seedNote(t, db, NoteDraft{Title: title, BodyMD: "body of " + title})] = title
+	}
+	gone := seedNote(t, db, NoteDraft{Title: "Deleted", BodyMD: "gone"})
+	if err := DeleteNote(db, gone); err != nil {
+		t.Fatalf("DeleteNote() error: %v", err)
+	}
+
+	// Edit the oldest so it becomes the newest; the picker should follow.
+	var graceID string
+	for id, title := range want {
+		if title == "Grace" {
+			graceID = id
+		}
+	}
+	if err := UpdateNote(db, graceID, NoteDraft{Title: "Grace", BodyMD: "edited"}); err != nil {
+		t.Fatalf("UpdateNote() error: %v", err)
+	}
+
+	got, err := NoteTitles(db)
+	if err != nil {
+		t.Fatalf("NoteTitles() error: %v", err)
+	}
+	if len(got) != len(want) {
+		t.Fatalf("NoteTitles() returned %d rows, want %d: %+v", len(got), len(want), got)
+	}
+	for _, n := range got {
+		if want[n.ID] != n.Title {
+			t.Errorf("NoteTitles() row %+v: title does not match the note's (%q)", n, want[n.ID])
+		}
+	}
+	if got[0].ID != graceID {
+		t.Errorf("NoteTitles()[0] = %+v, want the just-edited note first", got[0])
+	}
+}

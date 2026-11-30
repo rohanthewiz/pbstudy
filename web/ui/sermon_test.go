@@ -36,7 +36,7 @@ func TestSermonBuilderEscapes(t *testing.T) {
 			},
 		},
 		Translation: "kjv",
-		KnownNotes:  []study.Note{{ID: "n1", Title: hostile}},
+		KnownNotes:  []study.NoteTitle{{ID: "n1", Title: hostile}},
 		Problem:     hostile,
 	}
 

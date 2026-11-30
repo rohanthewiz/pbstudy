@@ -40,14 +40,6 @@ Seeded 2026-10-12 from all seven session docs (`2026-0805-1823` through
 
 ## Open
 
-- **N-034** · raised `2026-1118-1346-deep-look-reliability-performance-usability` · value low
-  *Usability.* The notes list, the sermons list and the sermon builder's
-  note picker stop at 500 rows without saying so (`DefaultNoteLimit`,
-  `DefaultSermonLimit`); note 501 is reachable only by search. The picker
-  also loads every note whole (body, anchors, tags) to print titles. Fix
-  when someone gets near the cap: a "showing the newest 500" notice like the
-  search page's, and a titles-only query for the picker.
-
 - **N-038** · raised `2026-1118-1346-deep-look-reliability-performance-usability` · value low
   *Usability.* The AI draft can be read only on the builder page. Both
   exports are the outline; the draft, the thing that was paid for, has no
@@ -199,6 +191,18 @@ item yet; items move here from Open when the user decides they are "later".
 
 Closures before this file existed are recorded in the session docs' bodies.
 The entries below are the ones found done while seeding the file.
+
+- **N-034** · raised `2026-1118-1346-deep-look-reliability-performance-usability` · closed 2026-11-30, `2026-1130-1313-n034-list-cap-notice` —
+  When a list stops at its cap and more rows exist, the notes and sermons
+  lists say so: "Showing the 500 most recently edited of 612 notes. Show
+  all 612, or search for an older one." The sermons notice has no search
+  link. `web.listTotal` runs `CountNotes`/`CountSermons` only when a list
+  comes back full, so a list of exactly 500 makes no claim and an ordinary
+  page makes no extra query. "Show all" (`?all=1`, `study.NoLimit`) was
+  added beyond the item's text, because sermons are not searchable and
+  sermon 501 had no other way in. The builder's picker now uses the
+  titles-only `study.NoteTitles` and is uncapped, which matches the
+  handler's existing comment that it "offers every live note".
 
 - **N-032** · raised `2026-1118-1346-deep-look-reliability-performance-usability` · closed 2026-11-30, `2026-1130-1301-n032-batched-first-import` —
   The import now applies each entity folder in one transaction instead of

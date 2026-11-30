@@ -14,10 +14,17 @@ func NoteURL(id string) string { return "/notes/" + pathSeg(id) }
 // NotesList is the /notes index.
 type NotesList struct {
 	Notes []study.Note
+	// Total is how many live notes exist. It exceeds len(Notes) only when
+	// the list stopped at its cap, and that is the one case where the page
+	// says so; otherwise it equals len(Notes) (see web's listTotal).
+	Total int
 	// Translation rides along so every reference chip links back into the
 	// version the user is reading.
 	Translation string
 }
+
+// NotesAllURL is the notes index without its cap.
+const NotesAllURL = "/notes?all=1"
 
 func (l NotesList) Render(b *element.Builder) (x any) {
 	b.DivClass("page-head").R(
@@ -39,7 +46,15 @@ func (l NotesList) Render(b *element.Builder) (x any) {
 		return
 	}
 
-	b.PClass("page-sub").T(Plural(len(l.Notes), "note") + ", most recently edited first.")
+	// Capped or not, the line says what order the list is in. When capped it
+	// also says how much is missing and the two ways to it: the whole list,
+	// or search, which reaches every note however old.
+	if l.Total > len(l.Notes) {
+		renderListCap(b, len(l.Notes), l.Total, "note", NotesAllURL,
+			SearchURL("", ScopeNotes, l.Translation))
+	} else {
+		b.PClass("page-sub").T(Plural(len(l.Notes), "note") + ", most recently edited first.")
+	}
 
 	// Note bodies are exactly where ScriptTagger SHOULD work — a reference
 	// the user typed into a note gets a hover popup. So no no-tag class here,
@@ -339,6 +354,35 @@ func refHref(ref bible.Ref, translation string) string {
 		return ReadURL(translation, ref.BookNum, ref.Chapter)
 	}
 	return VerseURL(ref.BookNum, ref.Chapter, ref.VerseStart) + "?t=" + translation
+}
+
+// renderListCap is the notice an index page shows when it stopped at its cap:
+// how many are shown, how many exist, and a link to all of them.
+//
+// It is the index-page cousin of the search page's truncationNotice, with one
+// difference that changes the wording: an index has the true total in hand
+// (web's listTotal counts when the list comes back full), so it can say
+// "500 of 612" instead of "the first 500", and it is shown only when
+// something really is hidden, never on a list that is exactly at the cap.
+//
+// searchURL, when non-empty, adds search as the second way to an older row.
+// Notes have it; sermons are not searchable, so for them "show all" is the
+// only way.
+func renderListCap(b *element.Builder, shown, total int, noun, allURL, searchURL string) (x any) {
+	b.PClass("page-sub").R(
+		b.T("Showing the "+itoa(shown)+" most recently edited of "+Plural(total, noun)+". "),
+		b.A("href", allURL).T("Show all "+itoa(total)),
+		b.Wrap(func() {
+			if searchURL == "" {
+				return
+			}
+			b.T(", or ")
+			b.A("href", searchURL).T("search")
+			b.T(" for an older one")
+		}),
+		b.T("."),
+	)
+	return
 }
 
 // Plural renders "1 note" / "3 notes" — the 's' rule is enough for every noun

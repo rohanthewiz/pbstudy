@@ -50,7 +50,8 @@ type NoteDraft struct {
 
 // DefaultNoteLimit caps the notes list. Generous enough that a personal study
 // database will rarely reach it, small enough that the page stays renderable
-// if it does.
+// if it does. A capped page says so and links to the full list (?all=1); the
+// sermon builder's picker is not capped (see NoteTitles).
 const DefaultNoteLimit = 500
 
 // CreateNote writes a new note with its anchors and tags, and returns its id.
@@ -189,15 +190,20 @@ func GetNote(db *sql.DB, id string) (Note, error) {
 //
 // Recency order rather than title order: a study session revisits what it was
 // just working on far more often than it goes looking alphabetically.
+//
+// A limit of zero means DefaultNoteLimit; NoLimit returns every live note.
+// A list that comes back exactly limit long may be hiding older notes, and
+// only CountNotes can say how many: the notes page asks for that count only
+// in that case, so the common, uncapped page costs no extra query.
 func ListNotes(db *sql.DB, limit int) ([]Note, error) {
-	if limit <= 0 {
+	if limit == 0 {
 		limit = DefaultNoteLimit
 	}
+	tail, args := limitClause(limit)
 	rows, err := db.Query(
 		`SELECT id, title, body_md, created_at, updated_at FROM notes
 		  WHERE deleted_at IS NULL
-		  ORDER BY updated_at DESC
-		  LIMIT $1`, limit)
+		  ORDER BY updated_at DESC`+tail, args...)
 	if err != nil {
 		return nil, serr.Wrap(err, "cannot list notes")
 	}
@@ -209,6 +215,49 @@ func ListNotes(db *sql.DB, limit int) ([]Note, error) {
 		return nil, err
 	}
 	return notes, nil
+}
+
+// NoteTitle is a note reduced to what a picker prints: something to submit
+// and something to read.
+type NoteTitle struct {
+	ID    string
+	Title string
+}
+
+// NoteTitles returns the id and title of every live note, most recently
+// edited first.
+//
+// This exists for the sermon builder's "add a note" select, which used to
+// call ListNotes and so paid for every body plus the two child queries for
+// anchors and tags, only to print titles. Two columns and no children is
+// what makes it reasonable to drop the cap here: the select offers every
+// note, so none is unreachable from the builder, and a <select> of a few
+// thousand short options is still a small page.
+//
+// Same recency order as the notes list, so the note just written, which is
+// usually the one being added, is at the top.
+func NoteTitles(db *sql.DB) ([]NoteTitle, error) {
+	rows, err := db.Query(
+		`SELECT id, title FROM notes
+		  WHERE deleted_at IS NULL
+		  ORDER BY updated_at DESC`)
+	if err != nil {
+		return nil, serr.Wrap(err, "cannot list note titles")
+	}
+	defer rows.Close()
+
+	var out []NoteTitle
+	for rows.Next() {
+		var n NoteTitle
+		if err := rows.Scan(&n.ID, &n.Title); err != nil {
+			return nil, serr.Wrap(err, "cannot scan note title row")
+		}
+		out = append(out, n)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, serr.Wrap(err, "cannot iterate note title rows")
+	}
+	return out, nil
 }
 
 // NotesForVerse returns every live note anchored to a range covering the

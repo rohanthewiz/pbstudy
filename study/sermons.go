@@ -142,17 +142,21 @@ func GetSermon(db *sql.DB, id string) (Sermon, error) {
 // ListSermons returns live sermons, most recently edited first — the same
 // recency order the notes list uses, and for the same reason: a study session
 // returns to what it was just working on.
+//
+// A limit of zero means DefaultSermonLimit; NoLimit returns every live
+// sermon. As with ListNotes, a full-length result is the caller's cue to ask
+// CountSermons how many are not shown.
 func ListSermons(db *sql.DB, limit int) ([]Sermon, error) {
-	if limit <= 0 {
+	if limit == 0 {
 		limit = DefaultSermonLimit
 	}
 
+	tail, args := limitClause(limit)
 	rows, err := db.Query(
 		`SELECT id, title, outline, draft_md, status, created_at, updated_at
 		   FROM sermons
 		  WHERE deleted_at IS NULL
-		  ORDER BY updated_at DESC
-		  LIMIT $1`, limit)
+		  ORDER BY updated_at DESC`+tail, args...)
 	if err != nil {
 		return nil, serr.Wrap(err, "cannot list sermons")
 	}

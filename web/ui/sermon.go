@@ -12,7 +12,13 @@ func SermonURL(id string) string { return "/sermons/" + pathSeg(id) }
 // SermonsList is the /sermons index.
 type SermonsList struct {
 	Sermons []study.Sermon
+	// Total is how many live sermons exist; more than len(Sermons) only when
+	// the list stopped at its cap. Same contract as NotesList.Total.
+	Total int
 }
+
+// SermonsAllURL is the sermons index without its cap.
+const SermonsAllURL = "/sermons?all=1"
 
 func (l SermonsList) Render(b *element.Builder) (x any) {
 	b.H1Class("page-title").T("Sermons")
@@ -39,6 +45,12 @@ func (l SermonsList) Render(b *element.Builder) (x any) {
 		)
 		renderTrashLink(b, "sermons")
 		return
+	}
+
+	// Search does not cover sermons, so "show all" is the only way to one
+	// past the cap, and the notice carries no search link.
+	if l.Total > len(l.Sermons) {
+		renderListCap(b, len(l.Sermons), l.Total, "sermon", SermonsAllURL, "")
 	}
 
 	b.DivClass("card").R(
@@ -82,8 +94,9 @@ type SermonBuilder struct {
 	Sermon      study.Sermon
 	Rows        []OutlineRow
 	Translation string
-	// KnownNotes populates the "add a note" picker.
-	KnownNotes []study.Note
+	// KnownNotes populates the "add a note" picker: every live note, titles
+	// only (study.NoteTitles), newest first.
+	KnownNotes []study.NoteTitle
 	// DraftHTML is the stored draft rendered from Markdown, or empty.
 	DraftHTML string
 	// AIEnabled mirrors cfg.Config.AIEnabled. When false the drafting controls
@@ -319,7 +332,7 @@ func (v SermonBuilder) renderAddForms(b *element.Builder) (x any) {
 			b.FormClass("section-add", "method", "post", "action", action).R(
 				b.Input("type", "hidden", "name", "kind", "value", study.KindNote),
 				b.SelectClass("section-note", "name", "noteId").R(
-					element.ForEach(v.KnownNotes, func(n study.Note) {
+					element.ForEach(v.KnownNotes, func(n study.NoteTitle) {
 						b.Option("value", esc(n.ID)).T(esc(n.Title))
 					}),
 				),
