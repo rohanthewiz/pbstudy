@@ -36,7 +36,7 @@ Seeded 2026-10-12 from all seven session docs (`2026-0805-1823` through
   section** (Closed, Non-goals, or a move between the three).
 - **Open, Validate and Roadmap stay in ID order.** Never renumber.
 
-**Next ID:** N-040
+**Next ID:** N-041
 
 ## Open
 
@@ -57,32 +57,19 @@ defect.
   that run observes the model that ships: confirm a thinking status appears
   before the first prose and the draft saves.
 
-- **N-037** · raised `2026-1118-1346-deep-look-reliability-performance-usability` · value medium
-  *Usability.* The note editor dropped unsaved text without a word. Built
-  2026-11-18: forms marked `data-guard-unsaved` (the note editor and the
-  verse hub's quick note) ask before the page is left with unsaved typing,
-  and Cmd/Ctrl+S saves (`assets/js/app.js`). Checked in Chrome on a scratch
-  server with a synthetic `beforeunload` event: no prompt before typing, a
-  prompt requested after typing, Cmd+S saved and left without one, and an
-  editor re-rendered after a rejected save starts out unsaved. Chrome's
-  real dialog checked 2026-11-30 with `tools/browsercheck` (re-run it with
-  `cd tools/browsercheck && go run .`). It drives a separate headless Chrome
-  158 over DevTools (go-rod) with trusted clicks and key presses, against
-  its own throwaway server, so the user's browser and the extension stay
-  out of it. With the handler's two prompt lines commented out, it reports
-  13 FAILs. Chrome
-  opened a `beforeunload` dialog on a nav-link click, on Back, and on
-  closing the tab. Cancel kept the page with its text, and Leave left. No
-  dialog came before any typing, none on Cmd+S (the note saved), one on the
-  rejected-save page with nothing typed, and one in the verse hub's quick
-  note. **Still to see, in Safari on the Mac:** type in a note and click a
-  nav link (expect the prompt), Cmd+W (expect the prompt), and Cmd+S
-  (expect a save with no prompt and no Save As sheet). Not automated:
-  driving Safari needs its Remote Automation setting switched on by hand,
-  so a person has to look. Also on an
-  iPhone, since the README invites phone use: iOS Safari is not expected to
-  show the prompt at all, and if it doesn't, the README's line about the
-  warning should say "desktop browsers".
+- **N-040** · raised `2026-1130-1404-n037-safari-mac-n040-ios` · value low
+  The unsaved-text warning (closed N-037) has never been seen on an iPhone.
+  Chrome is covered by `tools/browsercheck`, and Safari on the Mac was
+  checked by hand. iOS Safari is not expected to show a `beforeunload`
+  prompt at all. The README invites reading on a phone (start the server
+  with `PBSTUDY_BIND=0.0.0.0`) and says "The editor warns before you leave
+  a page with unsaved typing in it" without naming a browser. To check:
+  open `/notes/new` on the phone, type in the note body and tap the Read
+  nav link. If nothing asks, reword that README line to say desktop
+  browsers. The iOS Simulator in Xcode (iOS 26.5 is installed) can stand
+  in for a phone: its `127.0.0.1` is the Mac's, so no `PBSTUDY_BIND` is
+  needed. Keeping unsaved typing alive on iOS (a draft in browser storage,
+  say) would be a separate Open item, not part of this check.
 
 ## Roadmap
 
@@ -192,6 +179,20 @@ item yet; items move here from Open when the user decides they are "later".
 
 Closures before this file existed are recorded in the session docs' bodies.
 The entries below are the ones found done while seeding the file.
+
+- **N-037** · raised `2026-1118-1346-deep-look-reliability-performance-usability` · closed 2026-11-30, `2026-1130-1404-n037-safari-mac-n040-ios` —
+  Forms marked `data-guard-unsaved` (the note editor and the verse hub's
+  quick note) ask before a page with unsaved typing is left, and
+  Cmd/Ctrl+S saves (`assets/js/app.js`). Chrome's real dialog is covered by
+  `tools/browsercheck` (`cd tools/browsercheck && go run .`, since
+  `2026-1130-1346-n037-browsercheck-chrome-dialog`). It runs 21 checks:
+  a nav-link click, Back, closing the tab, Cmd+S, the rejected-save page and
+  the quick note. With the handler's prompt lines commented out, 13 fail.
+  The user checked Safari 26.2 on the Mac by hand on 2026-11-30, against a
+  throwaway local server. Leaving before any typing gave no prompt. After
+  typing, a nav-link click prompted (Cancel kept the text), Cmd+W prompted,
+  and Cmd+S saved without a prompt or a Save As sheet. The iPhone check
+  became N-040.
 
 - **N-039** · raised `2026-1128-2126-n029-snapshot-retention` · closed 2026-11-30, `2026-1130-1327-n039-snapshot-name-collisions` —
   Snapshot names now carry milliseconds (`study-20261130-120000.123.bytdb`),
