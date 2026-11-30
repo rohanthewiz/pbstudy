@@ -129,7 +129,10 @@ func (s *Store) Close() error {
 }
 
 // BackupStudy writes a consistent snapshot of the study database to destDir,
-// named study-<RFC3339-ish timestamp>.bytdb, and returns the path written.
+// named study-<UTC stamp to the millisecond>.bytdb, and returns the path
+// written. The name is never one already in destDir or already handed out by
+// this process (see backupStampLayout and backupNamer.next), so a second
+// snapshot can no longer replace one taken in the same second.
 //
 // This is the ONLY safe way to get a copy of a live bytdb file. bytdb's file
 // lock is advisory: it keeps other bytdb openers out, but a sync daemon (or a
@@ -161,11 +164,13 @@ func (s *Store) BackupStudy(destDir string) (string, error) {
 	}
 
 	// Colons are legal on the filesystems we care about but make paths
-	// awkward to type and illegal on FAT/exFAT sync volumes.
-	// The layout is shared with NewestBackup, which reads the age back out of
-	// the name (see backups.go).
-	stamp := time.Now().UTC().Format(backupStampLayout)
-	dest := filepath.Join(destDir, "study-"+stamp+".bytdb")
+	// awkward to type and illegal on FAT/exFAT sync volumes, hence the
+	// colon-free stamp. The layout is shared with NewestBackup, which reads
+	// the age back out of the name (see backups.go).
+	dest, err := snapshotNamer.next(destDir, time.Now())
+	if err != nil {
+		return "", err
+	}
 
 	if err := eng.Backup(dest); err != nil {
 		return "", serr.Wrap(err, "backup failed", "dest", dest)
@@ -187,9 +192,10 @@ func (s *Store) BackupStudy(destDir string) (string, error) {
 // another process is between opening and locking it lets two processes each
 // lock a different inode for the same database. That race needs a second
 // party opening the same path. Nothing opens a fresh snapshot in place: the
-// name is minted here from the current second, the file is not a live
-// database, and both ways of reading one later (OpenSnapshot, RestoreStudy)
-// open a copy of it elsewhere, never the file in the backups folder. Backup has already released its lock by the time it returns, so
+// name is minted here and never handed out twice (backupNamer), the file is
+// not a live database, and both ways of reading one later (OpenSnapshot,
+// RestoreStudy) open a copy of it elsewhere, never the file in the backups
+// folder. Backup has already released its lock by the time it returns, so
 // the file is unheld when it is removed.
 //
 // The path is resolved through symlinks first because that is how btypedb

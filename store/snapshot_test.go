@@ -21,6 +21,7 @@ func TestListSnapshots(t *testing.T) {
 		"study-20261101-090000.bytdb",
 		"study-20261103-090000.bytdb",
 		"study-20261102-090000.bytdb",
+		"study-20261103-090000.250.bytdb", // millisecond form, same second as a legacy name
 		"study-before-reorg.bytdb",
 		"study-20261101-090000 2.bytdb",
 		"study-20261103-090000.bytdb.lock",
@@ -40,6 +41,7 @@ func TestListSnapshots(t *testing.T) {
 		names = append(names, f.Name)
 	}
 	want := []string{
+		"study-20261103-090000.250.bytdb",
 		"study-20261103-090000.bytdb",
 		"study-20261102-090000.bytdb",
 		"study-20261101-090000.bytdb",
@@ -49,11 +51,14 @@ func TestListSnapshots(t *testing.T) {
 	if !reflect.DeepEqual(names, want) {
 		t.Errorf("ListSnapshots() = %v\nwant %v", names, want)
 	}
-	if !got[0].Taken.Equal(time.Date(2026, 11, 3, 9, 0, 0, 0, time.UTC)) {
+	if !got[0].Taken.Equal(time.Date(2026, 11, 3, 9, 0, 0, 250_000_000, time.UTC)) {
 		t.Errorf("Taken = %v, want the stamp in the name", got[0].Taken)
 	}
-	if !got[3].Taken.IsZero() {
-		t.Errorf("a conflict copy's Taken = %v, want zero", got[3].Taken)
+	if !got[1].Taken.Equal(time.Date(2026, 11, 3, 9, 0, 0, 0, time.UTC)) {
+		t.Errorf("legacy Taken = %v, want the stamp in the name", got[1].Taken)
+	}
+	if !got[4].Taken.IsZero() {
+		t.Errorf("a conflict copy's Taken = %v, want zero", got[4].Taken)
 	}
 
 	if files, err := ListSnapshots(filepath.Join(dir, "missing")); err != nil || files != nil {
@@ -217,7 +222,7 @@ func TestRestoreStudy(t *testing.T) {
 	if res.Counts.Notes != 1 {
 		t.Errorf("Counts.Notes = %d, want 1", res.Counts.Notes)
 	}
-	wantAside := conf.StudyDBPath() + ".before-restore-20261130-100000"
+	wantAside := conf.StudyDBPath() + ".before-restore-20261130-100000.000"
 	if res.SetAside != wantAside {
 		t.Errorf("SetAside = %q, want %q", res.SetAside, wantAside)
 	}

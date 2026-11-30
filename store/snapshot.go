@@ -89,15 +89,22 @@ func ListSnapshots(dir string) ([]SnapshotInfo, error) {
 		out = append(out, info)
 	}
 
-	// Stamped names first, newest first (the stamp is fixed-width UTC, so the
-	// name order is the time order); then the rest by name, which is the
+	// Stamped names first, newest first; then the rest by name, which is the
 	// only order a hand-named file has.
+	//
+	// Stamped names are ordered by Taken, not by name: a folder holding both
+	// whole-second names and millisecond ones does not sort by time as text
+	// (see snapshotSortKey). Equal times (12:00:00 and 12:00:00.000) fall
+	// back to the name so the order is stable.
 	sort.Slice(out, func(i, j int) bool {
 		a, b := out[i], out[j]
 		if a.Taken.IsZero() != b.Taken.IsZero() {
 			return !a.Taken.IsZero()
 		}
 		if !a.Taken.IsZero() {
+			if !a.Taken.Equal(b.Taken) {
+				return a.Taken.After(b.Taken)
+			}
 			return a.Name > b.Name
 		}
 		return a.Name < b.Name
@@ -113,7 +120,7 @@ func SnapshotTaken(name string) (taken time.Time, ok bool) {
 	if m == nil {
 		return time.Time{}, false
 	}
-	t, err := time.ParseInLocation(backupStampLayout, m[1], time.UTC)
+	t, err := parseBackupStamp(m[1])
 	if err != nil {
 		return time.Time{}, false
 	}
@@ -337,7 +344,10 @@ func RestoreStudy(conf cfg.Config, src string, now time.Time) (RestoreResult, er
 	if _, err := os.Stat(live); err == nil {
 		// Stamped like a snapshot so the two read alike, but the name does
 		// not end in .bytdb: nothing that lists databases should take the
-		// set-aside copy for one.
+		// set-aside copy for one. The millisecond in the stamp also keeps two
+		// restores in the same second from writing the same set-aside name,
+		// where the second copy would replace the database the first restore
+		// put aside.
 		aside := live + ".before-restore-" + now.UTC().Format(backupStampLayout)
 		if err := copyFile(live, aside); err != nil {
 			cleanup()

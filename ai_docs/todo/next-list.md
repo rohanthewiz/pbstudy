@@ -40,15 +40,7 @@ Seeded 2026-10-12 from all seven session docs (`2026-0805-1823` through
 
 ## Open
 
-- **N-039** · raised `2026-1128-2126-n029-snapshot-retention` · value low
-  *Reliability.* Two snapshots taken in the same second get the same
-  `study-<stamp>.bytdb` name, and the second replaces the first (seen running
-  `pbstudy backup` twice in a row). Nothing is lost today: both copies are of
-  the same database moments apart. Two machines sharing the backups folder
-  could still collide, and the sync daemon would make a conflict copy that
-  pruning does not recognise. Possible fixes: refuse an existing destination
-  and retry on the next second, or add sub-second digits or a host tag to the
-  name (`backupNameRE` and `backupStampLayout` would have to change with it).
+_Nothing open._
 
 ## Validate
 
@@ -186,6 +178,23 @@ item yet; items move here from Open when the user decides they are "later".
 
 Closures before this file existed are recorded in the session docs' bodies.
 The entries below are the ones found done while seeding the file.
+
+- **N-039** · raised `2026-1128-2126-n029-snapshot-retention` · closed 2026-11-30, `2026-1130-1327-n039-snapshot-name-collisions` —
+  Snapshot names now carry milliseconds (`study-20261130-120000.123.bytdb`),
+  and a process never hands out the same name twice. `backupNamer.next`
+  reserves each stamp under a mutex as it mints it, before Backup's temp
+  file exists, and steps a millisecond at a time past any finished snapshot
+  or `.backup-tmp` already in the folder. A clock stepped backwards does not
+  reuse names either. Across machines nothing can be checked before sync
+  delivers, so a clash needs the same millisecond, and its cost is one
+  unpruned conflict copy. A host tag was considered and not taken: it would
+  put a free-form string into a name pruning must match exactly. Whole-second
+  names from before are still dated, listed and pruned (`legacyStampLayout`).
+  Mixed folders are ordered by `snapshotSortKey`, which pads a legacy stamp
+  to `.000`: as text, `…120000.bytdb` sorts after `…120000.500.bytdb`.
+  `ListSnapshots` orders by `Taken`. The restore set-aside name gained the
+  millisecond too, so two restores in one second no longer share it. Three
+  `pbstudy backup` runs within one second wrote three files.
 
 - **N-038** · raised `2026-1118-1346-deep-look-reliability-performance-usability` · closed 2026-11-30, `2026-1130-1320-n038-draft-download` —
   `GET /sermons/:id/draft.md` (`handleSermonDraftMD`) serves `draft_md`

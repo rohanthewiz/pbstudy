@@ -148,10 +148,11 @@ func TestEnsureRecentBackup(t *testing.T) {
 		t.Fatalf("second EnsureRecentBackup() = %q, %v; want a skip", path, err)
 	}
 
-	// A day and a minute later: due again. The real clock is what names the
-	// file, so the new snapshot lands in the same second as the first only
-	// if the test is fast; wait out the second to keep the names distinct.
-	time.Sleep(time.Until(time.Now().Truncate(time.Second).Add(time.Second)))
+	// A day and a minute later: due again. The real clock still names the
+	// file, so this snapshot is usually stamped within the same second (or
+	// millisecond) as the first. No wait is needed to keep the two apart:
+	// that is the namer's job (TestBackupStudyTwiceInARow), and before it
+	// existed this test had to sleep out the second.
 	path, err = st.EnsureRecentBackup(dir, BackupMaxAge, time.Now().Add(BackupMaxAge+time.Minute))
 	if err != nil || path == "" {
 		t.Fatalf("overdue EnsureRecentBackup() = %q, %v; want a snapshot", path, err)
@@ -186,5 +187,162 @@ func TestEnsureRecentBackupPrunes(t *testing.T) {
 	}
 	if got[len(got)-1] != filepath.Base(path) {
 		t.Errorf("newest file is %s, want the snapshot just written (%s)", got[len(got)-1], filepath.Base(path))
+	}
+}
+
+// TestBackupStudyTwiceInARow is the case that raised N-039: two snapshots
+// back to back used to share a whole-second name, and the second replaced the
+// first. Both must now exist, under different names.
+func TestBackupStudyTwiceInARow(t *testing.T) {
+	st := openTestStore(t)
+	dir := t.TempDir()
+
+	first, err := st.BackupStudy(dir)
+	if err != nil {
+		t.Fatalf("first BackupStudy() error: %v", err)
+	}
+	second, err := st.BackupStudy(dir)
+	if err != nil {
+		t.Fatalf("second BackupStudy() error: %v", err)
+	}
+	if first == second {
+		t.Fatalf("both snapshots were written to %s", first)
+	}
+	want := []string{filepath.Base(first), filepath.Base(second)}
+	sort.Strings(want)
+	if got := listDir(t, dir); !reflect.DeepEqual(got, want) {
+		t.Errorf("folder holds %v, want both snapshots %v", got, want)
+	}
+	for _, p := range []string{first, second} {
+		if !backupNameRE.MatchString(filepath.Base(p)) {
+			t.Errorf("%s is not a name pruning recognises", filepath.Base(p))
+		}
+	}
+}
+
+// TestBackupNamerNeverRepeats: a name is reserved when it is handed out, so a
+// second call in the same millisecond gets the next one even though no file
+// exists yet; and a clock stepped backwards does not reach back over names
+// already used.
+func TestBackupNamerNeverRepeats(t *testing.T) {
+	var n backupNamer
+	dir := t.TempDir()
+	at := time.Date(2026, 11, 30, 12, 0, 0, 400_000, time.UTC) // 0.4 ms past the second
+
+	var got []string
+	for _, now := range []time.Time{at, at, at.Add(-time.Hour)} {
+		p, err := n.next(dir, now)
+		if err != nil {
+			t.Fatalf("next(%v) error: %v", now, err)
+		}
+		got = append(got, filepath.Base(p))
+	}
+	want := []string{
+		"study-20261130-120000.000.bytdb",
+		"study-20261130-120000.001.bytdb",
+		"study-20261130-120000.002.bytdb", // an hour back: still after the last
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("names = %v\nwant %v", got, want)
+	}
+}
+
+// TestBackupNamerStepsPastUsedNames: a finished snapshot and a copy still
+// streaming both hold their name, whoever wrote them (another process before
+// this one, or another machine through sync).
+func TestBackupNamerStepsPastUsedNames(t *testing.T) {
+	dir := t.TempDir()
+	touch(t, dir,
+		"study-20261130-120000.000.bytdb",
+		"study-20261130-120000.001.bytdb.backup-tmp",
+	)
+
+	var n backupNamer
+	p, err := n.next(dir, time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC))
+	if err != nil {
+		t.Fatalf("next() error: %v", err)
+	}
+	if got, want := filepath.Base(p), "study-20261130-120000.002.bytdb"; got != want {
+		t.Errorf("next() = %s, want %s", got, want)
+	}
+}
+
+// TestBackupNamesBothForms: snapshots named before milliseconds were added
+// are still recognised and dated; near misses of either form are foreign.
+func TestBackupNamesBothForms(t *testing.T) {
+	cases := []struct {
+		name string
+		want time.Time // zero: not one of pbstudy's names
+	}{
+		{"study-20261130-120000.bytdb", time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)},
+		{"study-20261130-120000.123.bytdb", time.Date(2026, 11, 30, 12, 0, 0, 123_000_000, time.UTC)},
+		{"study-20261130-120000.12.bytdb", time.Time{}},
+		{"study-20261130-120000.1234.bytdb", time.Time{}},
+		{"study-20261130-120000,123.bytdb", time.Time{}},
+		{"study-20261130-120000.123 2.bytdb", time.Time{}}, // conflict copy
+		{"study-20261399-120000.123.bytdb", time.Time{}},   // digits, but no such day
+	}
+	for _, c := range cases {
+		got, ok := SnapshotTaken(c.name)
+		if ok != !c.want.IsZero() || !got.Equal(c.want) {
+			t.Errorf("SnapshotTaken(%q) = %v, %v; want %v", c.name, got, ok, c.want)
+		}
+	}
+}
+
+// TestPruneBackupsOrdersMixedForms: in a folder holding both name forms,
+// "oldest" means oldest by time. As text, the whole-second name of 12:00:00
+// sorts after the millisecond name of 12:00:00.500 and would have been kept
+// as the newest.
+func TestPruneBackupsOrdersMixedForms(t *testing.T) {
+	dir := t.TempDir()
+	touch(t, dir,
+		"study-20261129-090000.bytdb",
+		"study-20261130-115959.999.bytdb",
+		"study-20261130-120000.bytdb",
+		"study-20261130-120000.500.bytdb",
+	)
+
+	taken, ok, err := NewestBackup(dir)
+	if err != nil || !ok {
+		t.Fatalf("NewestBackup() = ok %v, err %v", ok, err)
+	}
+	if want := time.Date(2026, 11, 30, 12, 0, 0, 500_000_000, time.UTC); !taken.Equal(want) {
+		t.Errorf("newest = %v, want %v", taken, want)
+	}
+
+	removed, err := PruneBackups(dir, 1)
+	if err != nil {
+		t.Fatalf("PruneBackups() error: %v", err)
+	}
+	wantRemoved := []string{
+		"study-20261129-090000.bytdb",
+		"study-20261130-115959.999.bytdb",
+		"study-20261130-120000.bytdb",
+	}
+	if !reflect.DeepEqual(removed, wantRemoved) {
+		t.Errorf("removed %v\nwant %v", removed, wantRemoved)
+	}
+	if got := listDir(t, dir); !reflect.DeepEqual(got, []string{"study-20261130-120000.500.bytdb"}) {
+		t.Errorf("folder holds %v, want only the newest", got)
+	}
+}
+
+// TestPruneBackupsKeepsStreamingCopyAcrossForms: a millisecond-stamped copy
+// started after a whole-second snapshot of the same second may still be
+// streaming. As text its name sorts before the finished one, which would have
+// marked it an orphan and deleted it mid-copy.
+func TestPruneBackupsKeepsStreamingCopyAcrossForms(t *testing.T) {
+	dir := t.TempDir()
+	touch(t, dir,
+		"study-20261130-120000.bytdb",
+		"study-20261130-120000.500.bytdb.backup-tmp",
+	)
+	if _, err := PruneBackups(dir, BackupKeep); err != nil {
+		t.Fatalf("PruneBackups() error: %v", err)
+	}
+	want := []string{"study-20261130-120000.500.bytdb.backup-tmp", "study-20261130-120000.bytdb"}
+	if got := listDir(t, dir); !reflect.DeepEqual(got, want) {
+		t.Errorf("folder holds %v, want %v", got, want)
 	}
 }
