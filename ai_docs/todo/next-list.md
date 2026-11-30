@@ -64,11 +64,25 @@ defect.
   and Cmd/Ctrl+S saves (`assets/js/app.js`). Checked in Chrome on a scratch
   server with a synthetic `beforeunload` event: no prompt before typing, a
   prompt requested after typing, Cmd+S saved and left without one, and an
-  editor re-rendered after a rejected save starts out unsaved. **Still to
-  see:** the browser's real "Leave site?" dialog on an actual navigation
-  (not triggered through the extension, because a modal dialog blocks it),
-  and the same in Safari. Type in a note, click a nav link, expect the
-  prompt.
+  editor re-rendered after a rejected save starts out unsaved. Chrome's
+  real dialog checked 2026-11-30 with `tools/browsercheck` (re-run it with
+  `cd tools/browsercheck && go run .`). It drives a separate headless Chrome
+  158 over DevTools (go-rod) with trusted clicks and key presses, against
+  its own throwaway server, so the user's browser and the extension stay
+  out of it. With the handler's two prompt lines commented out, it reports
+  13 FAILs. Chrome
+  opened a `beforeunload` dialog on a nav-link click, on Back, and on
+  closing the tab. Cancel kept the page with its text, and Leave left. No
+  dialog came before any typing, none on Cmd+S (the note saved), one on the
+  rejected-save page with nothing typed, and one in the verse hub's quick
+  note. **Still to see, in Safari on the Mac:** type in a note and click a
+  nav link (expect the prompt), Cmd+W (expect the prompt), and Cmd+S
+  (expect a save with no prompt and no Save As sheet). Not automated:
+  driving Safari needs its Remote Automation setting switched on by hand,
+  so a person has to look. Also on an
+  iPhone, since the README invites phone use: iOS Safari is not expected to
+  show the prompt at all, and if it doesn't, the README's line about the
+  warning should say "desktop browsers".
 
 ## Roadmap
 

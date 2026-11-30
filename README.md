@@ -533,6 +533,16 @@ in the blast radius:
 PBSTUDY_DATA_DIR=/tmp/pbstudy-dev go run . serve
 ```
 
+The unsaved-text warning and Cmd/Ctrl+S can only be checked in a browser.
+`tools/browsercheck` builds pbstudy, starts it on a throwaway data directory,
+and drives a separate Chrome through leaving the editor by link, Back and
+closing the tab. It is its own Go module, so its browser-driving dependency
+stays out of pbstudy's `go.mod`. Add `-show` to watch it in a window:
+
+```sh
+cd tools/browsercheck && go run .
+```
+
 ### Built with
 
 [rweb](https://github.com/rohanthewiz/rweb) ·
