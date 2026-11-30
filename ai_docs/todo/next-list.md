@@ -40,15 +40,6 @@ Seeded 2026-10-12 from all seven session docs (`2026-0805-1823` through
 
 ## Open
 
-- **N-031** · raised `2026-1118-1346-deep-look-reliability-performance-usability` · value low
-  *Reliability.* `cfg.checkDirsDisjoint` compares cleaned paths without
-  resolving symlinks, so a data directory reached through a link into the
-  sync folder (or the reverse, e.g. `~/iCloud` → `~/Library/Mobile
-  Documents/...`) passes the one check that keeps the live database away
-  from the sync daemon. Fix: resolve both through `filepath.EvalSymlinks`
-  (the deepest existing ancestor for a sync dir not created yet) before
-  comparing.
-
 - **N-032** · raised `2026-1118-1346-deep-look-reliability-performance-usability` · value low
   *Performance.* The first import on a new machine commits once per record,
   and each commit is an fsync: measured 3.0 ms per note, so 1.5 s for 500
@@ -217,6 +208,20 @@ item yet; items move here from Open when the user decides they are "later".
 
 Closures before this file existed are recorded in the session docs' bodies.
 The entries below are the ones found done while seeding the file.
+
+- **N-031** · raised `2026-1118-1346-deep-look-reliability-performance-usability` · closed 2026-11-30, `2026-1130-1241-n031-symlink-safe-dir-check` —
+  `cfg.checkDirsDisjoint` compared cleaned paths without resolving symlinks.
+  On this Mac, resolving symlinks alone was also not enough: `~/PROJS` and
+  `~/projs` (case-insensitive volume) and `/System/Volumes/Data/Users/x` and
+  `/Users/x` (firmlink) are one directory under two spellings. Both paths
+  are now resolved through `filepath.EvalSymlinks` (`resolveDir`: the
+  deepest existing ancestor, then the missing tail re-appended) and compared
+  twice: by path segment (`segmentRelation`, the old logic) and by file
+  identity up each path (`identityRelation`, `os.SameFile`). A dangling link
+  or an unresolvable sync dir is refused at startup. A sync dir spelled
+  inside the data dir but led out by a link is now allowed. The error shows
+  the resolved path, or a note on a case/firmlink alias. README "Syncing
+  across machines" says so.
 
 - **N-030** · raised `2026-1118-1346-deep-look-reliability-performance-usability` · closed 2026-11-30, `2026-1130-1152-n030-snapshot-restore` —
   Restoring a snapshot was undocumented, and with sync on a whole-file

@@ -7,6 +7,8 @@
 package cfg
 
 import (
+	"errors"
+	"io/fs"
 	"net"
 	"os"
 	"path/filepath"
@@ -180,27 +182,249 @@ func Load() (Config, error) {
 //
 //	~/.pbstudy/            live: bible.bytdb, study.bytdb   (never synced)
 //	~/iCloud/pbstudy/      synced: notes/, tags/, backups/  (never opened)
+//
+// What is compared is where the directories are on disk, not how they are
+// spelled. A string compare cannot tell that two spellings name one
+// directory, and there are three common ways they can:
+//
+//   - a symlink, e.g. ~/iCloud → ~/Library/Mobile Documents/com~apple~CloudDocs
+//   - letter case, on a case-insensitive volume (the macOS default), where
+//     ~/PBStudy and ~/pbstudy are one directory
+//   - a macOS firmlink, where /System/Volumes/Data/Users/x is /Users/x
+//
+// So both paths are first resolved through their symlinks (resolveDir). That
+// alone fixes the first case, and it also makes walking up a path with
+// filepath.Dir visit the directory's real parents, which the second comparison
+// depends on. Then two comparisons run:
+//
+//  1. by path segment (segmentRelation): works for a sync dir that does not
+//     exist yet, which has nothing on disk to compare
+//  2. by file identity (identityRelation, os.SameFile: device and inode):
+//     catches case and firmlinks, which resolving symlinks leaves alone
+//
+// Either one finding the directories nested is enough to refuse.
 func checkDirsDisjoint(dataDir, syncDir string) error {
-	data := filepath.Clean(dataDir)
-	sync := filepath.Clean(syncDir)
+	data, err := resolveDir(dataDir)
+	if err != nil {
+		return serr.Wrap(err, "cannot resolve data dir", EnvDataDir, dataDir)
+	}
+	// A sync dir that cannot be resolved is refused, not let through. Without
+	// knowing where it really is, the check cannot show that it is safe.
+	// Nothing workable is lost: whatever stopped resolveDir (no permission, a
+	// symlink loop, a file where a directory should be) would also stop the
+	// syncer from writing there.
+	sync, err := resolveDir(syncDir)
+	if err != nil {
+		return serr.Wrap(err, "cannot resolve sync dir", EnvSyncDir, syncDir,
+			"why", "the check that keeps the live databases out of the sync dir needs to know where it really is")
+	}
 
-	if data == sync {
+	rel := segmentRelation(data, sync)
+	byIdentity := false
+	if rel == dirsDisjoint {
+		if rel, err = identityRelation(data, sync); err != nil {
+			return serr.Wrap(err, "cannot compare data dir and sync dir",
+				EnvDataDir, data, EnvSyncDir, sync)
+		}
+		byIdentity = rel != dirsDisjoint
+	}
+	if rel == dirsDisjoint {
+		return nil
+	}
+
+	// The error names each path as configured, since that is what the user
+	// recognises and edits. When a path resolved to somewhere else, or the
+	// nesting was found only by identity, a note says so. Otherwise a refusal
+	// of two paths that look unrelated would read as a bug in the check.
+	fields := []string{EnvDataDir, filepath.Clean(dataDir), EnvSyncDir, filepath.Clean(syncDir)}
+	if data != filepath.Clean(dataDir) {
+		fields = append(fields, "data_dir_resolved", data)
+	}
+	if sync != filepath.Clean(syncDir) {
+		fields = append(fields, "sync_dir_resolved", sync)
+	}
+	if byIdentity {
+		fields = append(fields, "note",
+			"the paths are spelled differently but lead to the same place on disk (letter case on a case-insensitive volume, or a firmlink)")
+	}
+
+	switch rel {
+	case dirsSame:
 		return serr.New("sync dir must not be the data dir",
-			EnvDataDir, data, EnvSyncDir, sync,
-			"why", "a sync daemon copying a live bytdb file captures a torn tail")
+			append(fields, "why", "a sync daemon copying a live bytdb file captures a torn tail")...)
+	case syncInsideData:
+		return serr.New("sync dir must not be inside the data dir", fields...)
+	default: // dataInsideSync
+		return serr.New("data dir must not be inside the sync dir",
+			append(fields, "why", "the live databases would be handed to the sync daemon")...)
+	}
+}
+
+// dirRelation is how the data dir and the sync dir sit relative to each other.
+type dirRelation int
+
+const (
+	dirsDisjoint dirRelation = iota
+	dirsSame
+	syncInsideData
+	dataInsideSync
+)
+
+// segmentRelation compares two paths by whole path segments, without touching
+// the disk. Called with resolved paths (resolveDir), so a symlink anywhere in
+// the existing part of either one has already been followed.
+func segmentRelation(data, sync string) dirRelation {
+	if data == sync {
+		return dirsSame
 	}
 	// Compare with a trailing separator so /a/pbstudy-sync is not read as
 	// living inside /a/pbstudy.
-	if strings.HasPrefix(sync+string(filepath.Separator), data+string(filepath.Separator)) {
-		return serr.New("sync dir must not be inside the data dir",
-			EnvDataDir, data, EnvSyncDir, sync)
+	if strings.HasPrefix(withTrailingSep(sync), withTrailingSep(data)) {
+		return syncInsideData
 	}
-	if strings.HasPrefix(data+string(filepath.Separator), sync+string(filepath.Separator)) {
-		return serr.New("data dir must not be inside the sync dir",
-			EnvDataDir, data, EnvSyncDir, sync,
-			"why", "the live databases would be handed to the sync daemon")
+	if strings.HasPrefix(withTrailingSep(data), withTrailingSep(sync)) {
+		return dataInsideSync
 	}
-	return nil
+	return dirsDisjoint
+}
+
+// withTrailingSep appends a separator unless p already ends in one. Only a
+// root ("/", `C:\`) does after filepath.Clean. Appending another there would
+// give "//", which no real path starts with, so a data dir of "/" would never
+// be seen as containing anything.
+func withTrailingSep(p string) string {
+	if strings.HasSuffix(p, string(filepath.Separator)) {
+		return p
+	}
+	return p + string(filepath.Separator)
+}
+
+// resolveDir returns p, cleaned, with every symlink in it followed, so that
+// walking up the result with filepath.Dir visits its real parents.
+//
+// p need not exist. The sync dir is created by the syncer on first export,
+// after this check has run, and filepath.EvalSymlinks fails on any path that
+// does not exist. So the walk climbs to the deepest ancestor that exists,
+// resolves that, and puts the missing tail back on the end:
+//
+//	~/iCloud/pbstudy/sync                                         configured; pbstudy/ not created yet
+//	~/iCloud                                                      deepest ancestor that exists
+//	~/Library/Mobile Documents/com~apple~CloudDocs                ← EvalSymlinks
+//	~/Library/Mobile Documents/com~apple~CloudDocs/pbstudy/sync   returned
+//
+// The re-attached tail has no symlinks in it, because none of it exists yet.
+// When it is created later, os.MkdirAll makes it from plain directories under
+// the ancestor that was resolved, so the answer still holds.
+//
+// The walk climbs only on "does not exist". It stops on two other things:
+//   - a symlink whose target is missing (a dangling link): resolving
+//     it fails with "does not exist" although the link itself is there.
+//     Climbing past it would compare the link's name instead of its target,
+//     and the target could be created inside the data dir later. So it is an
+//     error.
+//   - any other failure (permission denied, a symlink loop, a file where a
+//     directory should be): returned as is.
+func resolveDir(p string) (string, error) {
+	p = filepath.Clean(p)
+	var tail []string // the components that do not exist, outermost first
+	for {
+		resolved, err := filepath.EvalSymlinks(p)
+		if err == nil {
+			return filepath.Join(append([]string{resolved}, tail...)...), nil
+		}
+		if !errors.Is(err, fs.ErrNotExist) {
+			return "", serr.Wrap(err, "cannot resolve path", "path", p)
+		}
+		// p "does not exist", yet Lstat finds it: p itself is a symlink
+		// whose target is missing.
+		if _, lerr := os.Lstat(p); lerr == nil {
+			return "", serr.New("path goes through a symlink whose target does not exist",
+				"link", p)
+		}
+		parent := filepath.Dir(p)
+		if parent == p {
+			// Not even the root exists, e.g. a Windows drive letter with
+			// nothing mounted. There is nothing to resolve against.
+			return filepath.Join(append([]string{p}, tail...)...), nil
+		}
+		tail = append([]string{filepath.Base(p)}, tail...)
+		p = parent
+	}
+}
+
+// identityRelation compares two resolved paths by file identity (os.SameFile:
+// the same device and inode) rather than by name. It catches spellings of
+// one directory that are not symlinks, which segmentRelation cannot see:
+// letter case on a case-insensitive volume, and macOS firmlinks.
+//
+// Both walks go up with filepath.Dir. That visits the real parents only
+// because the paths were resolved first. Unresolved, a parent of
+// /a/link/data would be /a, not the link target's parent.
+//
+//	sync inside data, or the same:  data is sync, or one of sync's parents
+//	data inside sync:               sync is one of data's parents
+//
+// A path that does not exist has no identity. When data does not exist (only
+// in tests; Load creates it first), only segmentRelation's answer counts.
+// When sync does not exist yet, its parents that do exist still count, and
+// data cannot be inside a directory that does not exist.
+func identityRelation(data, sync string) (dirRelation, error) {
+	dataInfo, err := os.Stat(data)
+	if errors.Is(err, fs.ErrNotExist) {
+		return dirsDisjoint, nil
+	}
+	if err != nil {
+		return dirsDisjoint, err
+	}
+
+	for _, p := range selfAndParents(sync) {
+		info, err := os.Stat(p)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue // the part of the sync dir not created yet
+		}
+		if err != nil {
+			return dirsDisjoint, err
+		}
+		if os.SameFile(info, dataInfo) {
+			if p == sync {
+				return dirsSame, nil
+			}
+			return syncInsideData, nil
+		}
+	}
+
+	syncInfo, err := os.Stat(sync)
+	if errors.Is(err, fs.ErrNotExist) {
+		return dirsDisjoint, nil
+	}
+	if err != nil {
+		return dirsDisjoint, err
+	}
+	// Skip data itself: had it been sync, the walk above would already have
+	// matched it.
+	for _, p := range selfAndParents(data)[1:] {
+		info, err := os.Stat(p)
+		if err != nil {
+			return dirsDisjoint, err // data exists, so every parent of it does
+		}
+		if os.SameFile(info, syncInfo) {
+			return dataInsideSync, nil
+		}
+	}
+	return dirsDisjoint, nil
+}
+
+// selfAndParents lists p and then each directory above it, ending at the root.
+func selfAndParents(p string) []string {
+	out := []string{p}
+	for {
+		parent := filepath.Dir(p)
+		if parent == p {
+			return out
+		}
+		out = append(out, parent)
+		p = parent
+	}
 }
 
 // parseBind validates PBSTUDY_BIND. Only an IP literal is accepted, plus

@@ -230,6 +230,12 @@ an iCloud Drive folder, a Syncthing share, a git checkout — and restart:
 PBSTUDY_SYNC_DIR=~/Library/Mobile\ Documents/com~apple~CloudDocs/pbstudy pbstudy serve
 ```
 
+The sync folder and the data directory (`~/.pbstudy`) must be separate trees:
+a sync service copying a database while pbstudy is writing it can copy half a
+write. pbstudy refuses to start if either one is inside the other. It checks
+where the folders actually are on disk, so a symlink, a different letter case
+or a `/System/Volumes/Data` path still counts as nested.
+
 Every note, tag, cross-reference and sermon is written there as its own small
 JSON file, named for its id. Scripture never is: it is 28 MB of text you can
 re-download in thirty seconds.
