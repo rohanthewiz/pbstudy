@@ -238,6 +238,17 @@ func (s *Server) registerRoutes() error {
 	// the deletes they undo, above. See study/trash.go.
 	s.rweb.Get("/deleted", s.handleDeleted)
 
+	// --- snapshots --------------------------------------------------------
+	// Read a snapshot from the sync folder's backups beside the live
+	// database, and bring one note or sermon back from it as a new edit.
+	// See handlers_snapshots.go for why this is per row.
+	s.rweb.Get("/snapshots", s.handleSnapshots)
+	s.rweb.Get("/snapshots/:name", s.handleSnapshotShow)
+	s.rweb.Get("/snapshots/:name/notes/:id", s.handleSnapshotNote)
+	s.rweb.Post("/snapshots/:name/notes/:id/restore", s.handleSnapshotNoteRestore)
+	s.rweb.Get("/snapshots/:name/sermons/:id", s.handleSnapshotSermon)
+	s.rweb.Post("/snapshots/:name/sermons/:id/restore", s.handleSnapshotSermonRestore)
+
 	// --- sync -------------------------------------------------------------
 	// Both are POST-then-redirect: the result is held on the server and shown
 	// on the settings page, so a refresh after a sync re-reads the report

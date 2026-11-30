@@ -2,9 +2,6 @@ package web
 
 import (
 	"net/http"
-	"os"
-	"path/filepath"
-	"sort"
 	"time"
 
 	"github.com/rohanthewiz/logger"
@@ -94,7 +91,7 @@ func (s *Server) syncStatus() ui.SyncStatus {
 		return st
 	}
 
-	st.Backups = recentBackups(s.cfg.SyncBackupsDir(), 5)
+	st.Backups, st.BackupsTotal = recentBackups(s.cfg.SyncBackupsDir(), 5)
 	st.BackupsKept = store.BackupKeep
 
 	out := s.lastSyncOutcome()
@@ -111,42 +108,26 @@ func (s *Server) syncStatus() ui.SyncStatus {
 	return st
 }
 
-// recentBackups lists the newest snapshot files, most recent first.
+// recentBackups lists the newest snapshot files, most recent first, and how
+// many the folder holds in all.
 //
-// Named by timestamp (store.BackupStudy), so a lexical sort is a chronological
-// one and no stat call is needed. Shown at all because a backup the user cannot
-// see is one they will not trust — and restoring one is a manual, deliberate
-// act, so the page's job is to say what exists and where.
-func recentBackups(dir string, limit int) []ui.BackupFile {
-	if dir == "" {
-		return nil
-	}
-	entries, err := os.ReadDir(dir)
+// Shown at all because a backup the user cannot see is one they will not
+// trust. Each one links to the snapshot browser (handlers_snapshots.go), and
+// the page links to the full list when there are more than limit. The listing
+// and its order are store.ListSnapshots', shared with that full list.
+func recentBackups(dir string, limit int) ([]ui.BackupFile, int) {
+	files, err := store.ListSnapshots(dir)
 	if err != nil {
-		return nil // no backups taken yet is the usual reason
+		// The settings page is where someone goes when something is wrong;
+		// it must render even when the backups folder cannot be read.
+		logger.LogErr(err, "cannot list snapshots", "dir", dir)
+		return nil, 0
 	}
-
-	var names []string
-	for _, e := range entries {
-		if e.IsDir() || filepath.Ext(e.Name()) != ".bytdb" {
-			continue
-		}
-		names = append(names, e.Name())
+	total := len(files)
+	if len(files) > limit {
+		files = files[:limit]
 	}
-	sort.Sort(sort.Reverse(sort.StringSlice(names)))
-	if len(names) > limit {
-		names = names[:limit]
-	}
-
-	out := make([]ui.BackupFile, 0, len(names))
-	for _, name := range names {
-		f := ui.BackupFile{Name: name}
-		if info, err := os.Stat(filepath.Join(dir, name)); err == nil {
-			f.Size = info.Size()
-		}
-		out = append(out, f)
-	}
-	return out
+	return backupFiles(files), total
 }
 
 // syncReportLines adapts a report for the view.

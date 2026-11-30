@@ -27,6 +27,10 @@ const hostilePayload = `"'><script>pwn()</script>`
 var rawHTMLFields = map[string]bool{
 	"BodyHTML":  true,
 	"DraftHTML": true,
+	// The snapshot browser's note page: the snapshot's body and the live
+	// one, both from study.RenderMarkdown.
+	"ThenHTML": true,
+	"NowHTML":  true,
 }
 
 // trustedFields are strings that reach a view already constrained, so the
@@ -48,6 +52,7 @@ var trustedFields = map[string]string{
 	"NoteDetail.Translation":    "kjv",
 	"TagPage.Translation":       "kjv",
 	"SermonBuilder.Translation": "kjv",
+	"SnapshotNote.Translation":  "kjv",
 	"VerseHub.ReadTranslation":  "kjv",
 	"Verse.Translation":         "kjv",
 	"Translation.Abbrev":        "kjv",
@@ -63,6 +68,13 @@ var trustedFields = map[string]string{
 	"OutlineRow.Href":      "/notes/" + testUUID,
 	"NoteEditor.Action":    "/notes/" + testUUID,
 	"NoteEditor.CancelURL": "/notes/" + testUUID,
+
+	// Set by study.CompareNotes/CompareSermons from their constants, never
+	// rendered. "changed" is the state whose branch renders the most user
+	// text (both versions, the lost tags, the restore forms), so the walk
+	// is pointed at it.
+	"NoteVersion.State":   "changed",
+	"SermonVersion.State": "changed",
 
 	// Assembled by syncer's report types from counts and fixed words.
 	"SyncStatus.LastHeadline": "Everything was already in step.",
@@ -111,6 +123,10 @@ func TestEveryViewEscapes(t *testing.T) {
 		{"SermonsList", &SermonsList{}, false},
 		{"SermonBuilder", &SermonBuilder{}, false},
 		{"VerseHub", &VerseHub{}, false},
+		{"SnapshotList", &SnapshotList{}, false},
+		{"SnapshotPage", &SnapshotPage{}, false},
+		{"SnapshotNote", &SnapshotNote{}, false},
+		{"SnapshotSermon", &SnapshotSermon{}, false},
 	}
 
 	for _, tc := range views {

@@ -124,6 +124,10 @@ type SyncStatus struct {
 	LastBackup   string
 
 	Backups []BackupFile
+	// BackupsTotal is how many snapshots the folder holds; Backups is only
+	// the newest few, and the page links to the full list when there are
+	// more.
+	BackupsTotal int
 	// BackupsKept is the retention count (store.BackupKeep), passed in
 	// rather than imported so the view layer stays free of store.
 	BackupsKept int
@@ -141,6 +145,9 @@ type SyncEntityLine struct {
 type BackupFile struct {
 	Name string
 	Size int64
+	// Taken is read from the name (store.SnapshotTaken); zero for a name
+	// pbstudy did not mint. See Label.
+	Taken time.Time
 }
 
 func (s Settings) Render(b *element.Builder) (x any) {
@@ -350,12 +357,17 @@ func (s Settings) renderBackups(b *element.Builder) (x any) {
 		b.H3().T("Recent snapshots"),
 		b.UlClass("plain-list").R(
 			element.ForEach(s.Sync.Backups, func(f BackupFile) {
-				b.Li().R(
-					b.Code().T(esc(f.Name)),
-					b.SpanClass("muted").T(" · "+humanSize(f.Size)),
-				)
+				renderSnapshotItem(b, f)
 			}),
 		),
+		b.Wrap(func() {
+			if s.Sync.BackupsTotal <= len(s.Sync.Backups) {
+				return
+			}
+			b.P().R(
+				b.A("href", SnapshotsURL).T("All " + itoa(s.Sync.BackupsTotal) + " snapshots"),
+			)
+		}),
 		b.PClass("page-sub").R(
 			// Retention is stated here because pruning deletes files in a
 			// folder the user can see; a snapshot that disappears without
@@ -365,11 +377,10 @@ func (s Settings) renderBackups(b *element.Builder) (x any) {
 			b.T("this folder are kept, counting every machine's. To keep one for good, copy "),
 			b.T("it out of the sync folder. "),
 			b.T("A snapshot is a whole copy of the study database, safe to hand to a sync "),
-			b.T("service. To restore one, stop pbstudy, put the file in the data directory "),
-			b.T("as "),
-			b.Code().T("study.bytdb"),
-			b.T(", and start it again."),
+			b.T("service. Open one to see what has changed since and to bring back a single "),
+			b.T("note or sermon as it was."),
 		),
+		renderWholeRestoreHint(b, "<name>"),
 	)
 	return
 }

@@ -1,5 +1,6 @@
 // Package store owns database lifecycle: opening the two bytdb files,
-// bootstrapping their schemas, and taking snapshot backups.
+// bootstrapping their schemas, taking snapshot backups, and reading or
+// restoring them (snapshot.go).
 //
 // # Why two databases
 //
@@ -185,10 +186,10 @@ func (s *Store) BackupStudy(destDir string) (string, error) {
 // btypedb keeps sidecars on purpose (btypedb lock.go): unlinking one while
 // another process is between opening and locking it lets two processes each
 // lock a different inode for the same database. That race needs a second
-// party opening the same path. Nothing opens a fresh snapshot: the name is
-// minted here from the current second, the file is not a live database, and
-// restoring one means renaming it to study.bytdb (whose own sidecar is
-// unrelated). Backup has already released its lock by the time it returns, so
+// party opening the same path. Nothing opens a fresh snapshot in place: the
+// name is minted here from the current second, the file is not a live
+// database, and both ways of reading one later (OpenSnapshot, RestoreStudy)
+// open a copy of it elsewhere, never the file in the backups folder. Backup has already released its lock by the time it returns, so
 // the file is unheld when it is removed.
 //
 // The path is resolved through symlinks first because that is how btypedb

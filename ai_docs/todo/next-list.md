@@ -40,17 +40,6 @@ Seeded 2026-10-12 from all seven session docs (`2026-0805-1823` through
 
 ## Open
 
-- **N-030** · raised `2026-1118-1346-deep-look-reliability-performance-usability` · value low
-  *Usability.* Restoring a snapshot is undocumented, and it fights sync. The
-  error page says "restore the most recent snapshot" but nothing says how
-  (stop pbstudy, replace `study.bytdb` with the snapshot). With sync on, a
-  restored database has older `updated_at` values than the files in the
-  sync folder, so the next import re-applies everything newer and undoes
-  the restore for those rows. Recovering one lost note needs the opposite:
-  read a snapshot beside the live database and copy one row out. Wanted: a
-  README section at least, and possibly `pbstudy restore <file>` or a
-  read-only "open snapshot" mode.
-
 - **N-031** · raised `2026-1118-1346-deep-look-reliability-performance-usability` · value low
   *Reliability.* `cfg.checkDirsDisjoint` compares cleaned paths without
   resolving symlinks, so a data directory reached through a link into the
@@ -183,7 +172,10 @@ item yet; items move here from Open when the user decides they are "later".
   file would still churn through the orphan branch, so it buys nothing.
 - **N-008** · declined `2026-0805-2048-phase5-sync` — Two machines editing the
   same note while both are offline still loses one side (last write wins).
-  Accepted for a single user; the snapshots are the net.
+  Accepted for a single user; the snapshots are the net. Since N-030 the net
+  is reachable: the losing machine's startup snapshot (taken before the import
+  that lost the edit) holds its version, and the settings page's snapshot
+  browser writes it back as a new edit that wins on every machine.
 - **N-009** · declined `2026-0805-2048-phase5-sync` — Translation download
   buttons on the settings page. Downloading 66 books from a web handler needs
   its own progress stream and concurrency guard, and `pbstudy download`
@@ -226,6 +218,32 @@ item yet; items move here from Open when the user decides they are "later".
 Closures before this file existed are recorded in the session docs' bodies.
 The entries below are the ones found done while seeding the file.
 
+- **N-030** · raised `2026-1118-1346-deep-look-reliability-performance-usability` · closed 2026-11-30, `2026-1130-1152-n030-snapshot-restore` —
+  Restoring a snapshot was undocumented, and with sync on a whole-file
+  restore is undone by the next import. The user chose all three parts. (1)
+  README "Restoring a snapshot": the two ways back and what each does with
+  sync on. (2) `pbstudy restore [snapshot]` (new `store/snapshot.go`
+  `RestoreStudy`): runs without opening the live database, takes the data-dir
+  lock (refused while serve runs), stages and checks the snapshot in the data
+  dir (must already have a `notes` table: bytdb opens garbage as an empty
+  database), copies the live file to `study.bytdb.before-restore-<ts>`, then
+  renames the checked copy into place. With no name it lists snapshots; a bare
+  name is looked up in `<sync>/backups`. (3) Snapshot browser
+  (`web/handlers_snapshots.go`, `web/ui/snapshots.go`, `study/versions.go`):
+  `/snapshots`, `/snapshots/:name` lists notes and sermons changed (with which
+  parts) or deleted since, by content not clock; a note or sermon page shows
+  the snapshot's version beside the current one with Replace or Restore as a
+  new copy, written through the sync apply path under a fresh clock. Each
+  request opens a private temp copy (`OpenSnapshot`), so the file in the sync
+  folder is never touched. A tag deleted since stays deleted, and a sermon
+  being drafted cannot be replaced (409). The error page now names
+  `pbstudy restore`. Tests: store (listing, name checks, copy left alone,
+  garbage and `bible.bytdb` refused, restore/refusals/undo), study (compare
+  states, replace, undelete, copy, sermon), syncer (N-008 end to end: a whole
+  restore is undone by the next import, the per-note restore wins on both
+  machines), web (every page and action, 409, path escapes 404, conflict-copy
+  name with a space, snapshot bytes unchanged) and the escape backstop. Real
+  binary at 2000 notes: compare page ~70 ms, note page ~55 ms.
 - **N-029** · raised `2026-1118-1346-deep-look-reliability-performance-usability` · closed 2026-11-28, `2026-1128-2126-n029-snapshot-retention` —
   Snapshots were written only on demand and never removed. The user chose to
   prune automatically, keep 14, prune manual snapshots by the same rule, and

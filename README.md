@@ -72,6 +72,9 @@ pbstudy compact [days] [--dry-run]   remove tombstones older than <days>
                                      (default 90) from the database and the
                                      sync directory, then shrink the
                                      database file
+pbstudy restore [snapshot]           put a snapshot back as the study
+                                     database (pbstudy must be stopped);
+                                     with no name, list the snapshots
 ```
 
 Downloads are idempotent — re-running replaces a translation in place rather
@@ -115,6 +118,8 @@ as a router's `mac.lan`, has to be added to `PBSTUDY_HOSTS`.
 - `/sermons/:id` — the outline builder, with Markdown and HTML exports
 - `/search?q=` — press `/` from anywhere to jump to the search box
 - `/settings` — resolved paths, cache state, and the sync and backup buttons
+- `/snapshots` — every snapshot in the sync folder; open one to bring back a
+  note or sermon as it was
 
 ### Searching
 
@@ -267,7 +272,7 @@ Two things are worth knowing:
 
 - **Editing the same note on two machines while both are offline loses one
   side.** That is the accepted trade for a single-user tool, and it is what the
-  snapshots are for.
+  snapshots are for: see [Restoring a snapshot](#restoring-a-snapshot).
 - **The sync folder must sit outside the data directory** (and vice versa).
   pbstudy refuses to start otherwise — see below.
 
@@ -305,6 +310,54 @@ the record, and names the parked copy in every report until you remove it:
 
 That file is where the losing edit's text still is. Open it, copy what you want
 into the note, and delete it.
+
+### Restoring a snapshot
+
+There are two ways back, and with sync on they do different things.
+
+**One note or sermon, from the settings page.** Click a snapshot under *Recent
+snapshots* (or *All snapshots* at `/snapshots`). pbstudy opens a private copy
+of it beside your live database and lists what differs: notes and sermons
+**changed since**, with which parts changed (title, text, passages, tags;
+outline, draft), and those **deleted since**. Unchanged ones are folded away
+but can still be opened, to copy a paragraph out. On a note's page the
+snapshot's version is shown with the current one beneath it for comparison,
+and two buttons:
+
+- **Replace the current version** saves the snapshot's version over it, as a
+  new edit. A note deleted since comes back under its own id the same way.
+- **Restore as a new note** keeps both. The copy's title ends in
+  "(snapshot 28 Nov 2026)", so you can merge the two by hand.
+
+Either is an ordinary edit with a fresh clock, so it syncs out and wins on every
+machine. This is the way back for the edit lost when two machines changed the
+same note offline: the snapshot taken at startup, before the import that lost
+it, still has it. A tag deleted since the snapshot stays deleted (type it back
+into the note to revive it), and the page names any such tag before you click.
+Opening a snapshot never changes the file in the sync folder.
+
+**The whole database, from the command line.** Stop pbstudy, then:
+
+```sh
+pbstudy restore                                  # list the snapshots, newest first
+pbstudy restore study-20261128-090000.bytdb      # a name from that list, or any path
+```
+
+The snapshot is checked first: a file that is not a pbstudy study database
+(`bible.bytdb` named by mistake, or not a database at all) is refused and
+nothing changes. The command prints what the restored database holds. The
+database it replaces is kept beside it as
+`study.bytdb.before-restore-<ts>`, and `pbstudy restore` on that file puts it
+back.
+
+With sync on, a whole restore is not an undo. The restored database is older
+than the files in the sync folder, so the next start (or `pbstudy sync`)
+imports every record that changed since the snapshot, deletes included. That
+is what you want after losing or damaging the database: the snapshot is the
+base and the sync folder brings it up to date. It is not what you want to undo
+one change, which is what the settings page is for. With sync off, nothing is
+re-imported, and `pbstudy restore <file>` with a snapshot from `pbstudy backup
+<dir>` is the whole story.
 
 ### Compacting
 

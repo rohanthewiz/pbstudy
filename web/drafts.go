@@ -102,6 +102,15 @@ func (d *draftJobs) end(sermonID string) {
 	delete(d.active, sermonID)
 }
 
+// running reports whether a draft is being generated for sermonID right now.
+// Read by a restore from a snapshot, which must not replace a sermon whose
+// draft is about to be saved over it (see handleSnapshotSermonRestore).
+func (d *draftJobs) running(sermonID string) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.active[sermonID]
+}
+
 // runDraft generates a draft, streaming it to ch and saving it when done.
 //
 // It owns ch: it closes it on every exit path, which is what ends the SSE

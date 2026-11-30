@@ -13,12 +13,14 @@
 //	pbstudy backup [dir]               write a snapshot of the study database
 //	pbstudy sync                       reconcile with the sync directory
 //	pbstudy compact [days]             remove tombstones the sync no longer needs
+//	pbstudy restore [snapshot]         put a snapshot back as the study database
 package main
 
 import (
 	"fmt"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"syscall"
 	"time"
@@ -66,6 +68,14 @@ func run(args []string) error {
 		return err
 	}
 
+	// restore runs before the store is opened, and never opens it: the usual
+	// reason to restore is a study database that no longer opens, and a
+	// command that needed it to would fail exactly when it is wanted. It takes
+	// the data-directory lock itself (store.RestoreStudy).
+	if command == "restore" {
+		return cmdRestore(conf, args)
+	}
+
 	st, err := store.Open(conf)
 	if err != nil {
 		return err
@@ -105,6 +115,9 @@ Usage:
                                        (default 90) from the database and the
                                        sync directory, then shrink the
                                        database file
+  pbstudy restore [snapshot]           put a snapshot back as the study
+                                       database (pbstudy must be stopped);
+                                       with no name, list the snapshots
 
 Environment:
   PBSTUDY_DATA_DIR    where the databases live      (default ~/.pbstudy)
@@ -537,5 +550,102 @@ func cmdBackup(conf cfg.Config, st *store.Store, args []string) error {
 			logger.LogErr(err, "older snapshots could not be pruned", "dir", dest)
 		}
 	}
+	return nil
+}
+
+// cmdRestore puts a snapshot back in place of the study database, or with no
+// argument lists the snapshots in the sync folder.
+//
+// # What it is for, with sync on
+//
+// Rebuilding a lost or damaged database: the snapshot is the base, and the
+// next import (serve's startup, or `pbstudy sync`) re-applies every record in
+// the sync folder that is newer than it. It does NOT undo a change that has
+// already synced, for the same reason: the newer file wins again on that
+// import. Getting one old version back is the snapshot browser's job (settings
+// → a snapshot → a note → Replace), and the report below says so, because the
+// two are easy to confuse and only one of them does what "undo" means.
+//
+// # Naming the snapshot
+//
+// A path is used as given. A bare name that is not a file in the current
+// directory is looked up in the sync folder's backups, so the names printed by
+// `pbstudy restore` and shown on the settings page can be pasted as they are.
+func cmdRestore(conf cfg.Config, args []string) error {
+	backups := conf.SyncBackupsDir()
+
+	if len(args) == 0 {
+		return listSnapshots(backups)
+	}
+
+	src := args[0]
+	if _, err := os.Stat(src); err != nil && filepath.Base(src) == src {
+		path, perr := store.SnapshotPath(backups, src)
+		if perr != nil {
+			// Neither here nor in the backups folder. Say both, and how to
+			// see what does exist, rather than a stat error naming only the
+			// current directory.
+			return serr.New("no snapshot by that name",
+				"name", src, "backups", backups,
+				"hint", "run `pbstudy restore` with no name to list them, or give a path")
+		}
+		src = path
+	}
+
+	res, err := store.RestoreStudy(conf, src, time.Now())
+	if err != nil {
+		return err
+	}
+
+	fmt.Printf("Restored %s\n", res.Snapshot)
+	fmt.Printf("  into     %s\n", conf.StudyDBPath())
+	fmt.Printf("  holding  %d notes, %d tags, %d cross-references, %d sermons\n",
+		res.Counts.Notes, res.Counts.Tags, res.Counts.Xrefs, res.Counts.Sermons)
+	if res.SetAside != "" {
+		fmt.Printf("The database it replaced was kept as\n  %s\n", res.SetAside)
+		fmt.Printf("To go back to it: pbstudy restore %s\n", res.SetAside)
+	}
+
+	if conf.SyncEnabled() {
+		fmt.Printf(`
+Sync is on. The next start (or pbstudy sync) imports every record in
+  %s
+that is newer than this snapshot, so changes made since it was taken, on this
+machine or another, come back, deletes included. That rebuilds a lost or
+damaged database. It does not undo a change that has already synced: to get one
+note or sermon back as it was, open the snapshot from the settings page instead.
+`, conf.SyncDir)
+	}
+	return nil
+}
+
+// listSnapshots prints the snapshots cmdRestore can take by name, newest
+// first, or says why there are none to list.
+func listSnapshots(dir string) error {
+	if dir == "" {
+		fmt.Println("Sync is off, so there is no snapshot folder to list.")
+		fmt.Println("Usage: pbstudy restore <snapshot file>")
+		return nil
+	}
+	files, err := store.ListSnapshots(dir)
+	if err != nil {
+		return err
+	}
+	if len(files) == 0 {
+		fmt.Printf("No snapshots in %s yet.\n", dir)
+		return nil
+	}
+
+	fmt.Printf("Snapshots in %s, newest first:\n", dir)
+	for _, f := range files {
+		// A name with no stamp (a renamed keepsake) gets a blank date column,
+		// so every name starts at the same place and can be copied cleanly.
+		when := ""
+		if !f.Taken.IsZero() {
+			when = f.Taken.Local().Format("2 Jan 2006 15:04")
+		}
+		fmt.Printf("  %-17s  %s\n", when, f.Name)
+	}
+	fmt.Println("\nStop pbstudy, then: pbstudy restore <name>")
 	return nil
 }
