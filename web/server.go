@@ -225,6 +225,11 @@ func (s *Server) registerRoutes() error {
 
 	s.rweb.Get("/sermons/:id/export.md", s.handleSermonExportMD)
 	s.rweb.Get("/sermons/:id/export.html", s.handleSermonExportHTML)
+	// The stored AI draft, as opposed to the outline the two exports carry.
+	// Registered with the exports, not with the drafting routes below, and
+	// works with no API key: a draft synced from another machine, or written
+	// before the key was removed, is still the user's to keep.
+	s.rweb.Get("/sermons/:id/draft.md", s.handleSermonDraftMD)
 
 	// Drafting is two requests on purpose: the POST validates and redirects,
 	// and the generation starts when the browser opens the stream. One

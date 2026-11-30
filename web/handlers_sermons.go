@@ -256,10 +256,53 @@ func (s *Server) handleSermonExportMD(ctx rweb.Context) error {
 			"The outline could not be read against the scripture cache.", err)
 	}
 
+	return writeMarkdownAttachment(ctx, study.FileSlug(sermon.Title)+".md", doc)
+}
+
+// handleSermonDraftMD serves the stored AI draft as a Markdown download.
+//
+// The two exports above are the outline. The draft is a different document —
+// the one an API call was paid for — and until this route it could only be
+// read on the builder page, so the only way to keep it was copying it out of
+// the browser.
+//
+// The body is draft_md exactly as stored: no title line is added. The drafter
+// is told to keep the outline's headings, and the assembled outline opens
+// with the sermon's own heading, so a prepended "# Title" would most often
+// double it. Serving the stored bytes also means the file matches what the
+// builder page shows and what sync carries to the other machines.
+//
+// While a new draft is streaming, the previous one is still what is stored
+// (saveDraft replaces it only on completion), so a download mid-stream gets
+// the last finished draft, not a half-written one. A sermon with no draft is
+// a 404 rather than an empty file: an empty download looks like a successful
+// save of nothing, and the button that links here is only rendered when there
+// is a draft, so this branch is reached only by a stale tab or a typed URL.
+func (s *Server) handleSermonDraftMD(ctx rweb.Context) error {
+	sermon, ok := s.loadSermon(ctx)
+	if !ok {
+		return nil
+	}
+	if !sermon.HasDraft() {
+		return s.notFound(ctx, "This sermon has no draft yet.")
+	}
+
+	// The "-draft" suffix keeps the file from landing on top of the outline
+	// export in the same Downloads folder: both are <slug>.md otherwise, and
+	// a browser that de-duplicates would make "grace (1).md" with no hint of
+	// which document it holds.
+	return writeMarkdownAttachment(ctx, study.FileSlug(sermon.Title)+"-draft.md", sermon.DraftMD)
+}
+
+// writeMarkdownAttachment sends doc as a Markdown file download.
+//
+// filename is always built from study.FileSlug, which yields only [a-z0-9-],
+// so it can sit inside the quoted Content-Disposition parameter without
+// escaping.
+func writeMarkdownAttachment(ctx rweb.Context, filename, doc string) error {
 	res := ctx.Response()
 	res.SetHeader("Content-Type", "text/markdown; charset=utf-8")
-	res.SetHeader("Content-Disposition",
-		`attachment; filename="`+study.FileSlug(sermon.Title)+`.md"`)
+	res.SetHeader("Content-Disposition", `attachment; filename="`+filename+`"`)
 	return ctx.WriteString(doc)
 }
 

@@ -9,6 +9,12 @@ import (
 // SermonURL is the permalink for a sermon.
 func SermonURL(id string) string { return "/sermons/" + pathSeg(id) }
 
+// DraftMDURL is the stored AI draft as a Markdown download. A named helper
+// rather than SermonURL+"/draft.md" inline because the route is easy to
+// confuse with the POST /sermons/:id/draft that starts a new draft; one
+// spelling, used by the button and the tests, keeps the two apart.
+func DraftMDURL(id string) string { return SermonURL(id) + "/draft.md" }
+
 // SermonsList is the /sermons index.
 type SermonsList struct {
 	Sermons []study.Sermon
@@ -377,6 +383,19 @@ func (v SermonBuilder) renderDraft(b *element.Builder) (x any) {
 			if v.Streaming {
 				v.renderStreamPanel(b)
 			}
+		}),
+
+		b.Wrap(func() {
+			// The download keys off the stored Markdown, not DraftHTML: a draft
+			// that failed to render has an empty DraftHTML, and that is exactly
+			// when the raw file is the only way left to get at it. It is also
+			// independent of AIEnabled — keeping a draft needs no API key.
+			if !v.Sermon.HasDraft() {
+				return
+			}
+			b.DivClass("link-row").R(
+				b.A("class", "btn", "href", DraftMDURL(v.Sermon.ID)).T("Download draft (Markdown)"),
+			)
 		}),
 
 		b.Wrap(func() {

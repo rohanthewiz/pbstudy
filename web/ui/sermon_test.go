@@ -116,6 +116,34 @@ func TestSermonBuilderStreamPanel(t *testing.T) {
 	}
 }
 
+// TestSermonBuilderDraftDownload: the draft's download button follows the
+// stored Markdown and nothing else. It is absent with no draft, and present
+// with one even when drafting is switched off and even when the draft did not
+// render — the two cases where the file is the only way to get at the draft.
+func TestSermonBuilderDraftDownload(t *testing.T) {
+	href := `href="` + DraftMDURL("s1") + `"`
+	view := SermonBuilder{
+		Sermon:      study.Sermon{ID: "s1", Title: "Grace", UpdatedAt: time.Now()},
+		Rows:        []OutlineRow{{Section: study.Section{ID: "a", Kind: study.KindPoint}, Label: "a point"}},
+		Translation: "kjv",
+	}
+
+	none := element.NewBuilder()
+	view.Render(none)
+	if strings.Contains(none.String(), href) {
+		t.Error("the draft download was offered for a sermon with no draft")
+	}
+
+	// AIEnabled stays false and DraftHTML stays empty: a synced draft on a
+	// machine with no key, whose Markdown failed to render.
+	view.Sermon.DraftMD = "## The love of God\n\nA paragraph.\n"
+	kept := element.NewBuilder()
+	view.Render(kept)
+	if !strings.Contains(kept.String(), href) {
+		t.Errorf("no draft download with a stored draft:\n%s", kept.String())
+	}
+}
+
 // TestSectionHref points each kind at the right destination — and headings and
 // points at none, since they exist nowhere but the outline.
 func TestSectionHref(t *testing.T) {

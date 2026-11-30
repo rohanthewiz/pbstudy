@@ -40,11 +40,6 @@ Seeded 2026-10-12 from all seven session docs (`2026-0805-1823` through
 
 ## Open
 
-- **N-038** · raised `2026-1118-1346-deep-look-reliability-performance-usability` · value low
-  *Usability.* The AI draft can be read only on the builder page. Both
-  exports are the outline; the draft, the thing that was paid for, has no
-  download. Fix: `/sermons/:id/draft.md` and a button beside the draft.
-
 - **N-039** · raised `2026-1128-2126-n029-snapshot-retention` · value low
   *Reliability.* Two snapshots taken in the same second get the same
   `study-<stamp>.bytdb` name, and the second replaces the first (seen running
@@ -191,6 +186,16 @@ item yet; items move here from Open when the user decides they are "later".
 
 Closures before this file existed are recorded in the session docs' bodies.
 The entries below are the ones found done while seeding the file.
+
+- **N-038** · raised `2026-1118-1346-deep-look-reliability-performance-usability` · closed 2026-11-30, `2026-1130-1320-n038-draft-download` —
+  `GET /sermons/:id/draft.md` (`handleSermonDraftMD`) serves `draft_md`
+  byte for byte as `<slug>-draft.md`. The suffix keeps it from colliding
+  with the outline export's `<slug>.md`. No title line is prepended,
+  because the draft keeps the outline's headings and would double it. A
+  sermon with no draft gets a 404 that says so, not an empty file. The
+  builder shows "Download draft (Markdown)" above the draft whenever
+  `HasDraft()`. That includes drafting being off and a draft that failed
+  to render. Both Markdown downloads share `writeMarkdownAttachment`.
 
 - **N-034** · raised `2026-1118-1346-deep-look-reliability-performance-usability` · closed 2026-11-30, `2026-1130-1313-n034-list-cap-notice` —
   When a list stops at its cap and more rows exist, the notes and sermons
