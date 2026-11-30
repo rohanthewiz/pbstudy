@@ -40,15 +40,6 @@ Seeded 2026-10-12 from all seven session docs (`2026-0805-1823` through
 
 ## Open
 
-- **N-032** · raised `2026-1118-1346-deep-look-reliability-performance-usability` · value low
-  *Performance.* The first import on a new machine commits once per record,
-  and each commit is an fsync: measured 3.0 ms per note, so 1.5 s for 500
-  notes and 6.1 s for 2000, before the first page is served. It happens
-  once per machine. If it ever matters, apply each entity's files inside
-  one transaction. Everything else measured at 2000 notes is fine: the
-  debounced no-op export 52 ms, `SearchNotes` 32 ms, `ListNotes` 62 ms,
-  `ChapterMarks` 6 ms.
-
 - **N-034** · raised `2026-1118-1346-deep-look-reliability-performance-usability` · value low
   *Usability.* The notes list, the sermons list and the sermon builder's
   note picker stop at 500 rows without saying so (`DefaultNoteLimit`,
@@ -208,6 +199,18 @@ item yet; items move here from Open when the user decides they are "later".
 
 Closures before this file existed are recorded in the session docs' bodies.
 The entries below are the ones found done while seeding the file.
+
+- **N-032** · raised `2026-1118-1346-deep-look-reliability-performance-usability` · closed 2026-11-30, `2026-1130-1301-n032-batched-first-import` —
+  The import now applies each entity folder in one transaction instead of
+  one commit per record. `syncEntity` makes the clock comparison for the
+  whole folder first, then `applyBatch` applies the winners with a savepoint
+  per record. `ROLLBACK TO` undoes a failed or no-op record and clears the
+  aborted block, so one bad record still fails alone. Imports are counted
+  only after COMMIT. A folder with nothing due opens no transaction. `study`
+  gained `ApplyNoteTx`/`ApplyTagTx`/`ApplyXrefTx`/`ApplySermonTx`. The old
+  `Apply*(db, rec)` forms are now wrappers with one commit each. First
+  import: 1.49 s → 65 ms at 500 notes, 6.04 s → 250 ms at 2000
+  (`BenchmarkFirstImport`).
 
 - **N-031** · raised `2026-1118-1346-deep-look-reliability-performance-usability` · closed 2026-11-30, `2026-1130-1241-n031-symlink-safe-dir-check` —
   `cfg.checkDirsDisjoint` compared cleaned paths without resolving symlinks.

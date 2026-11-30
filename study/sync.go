@@ -308,8 +308,39 @@ func ExportSermons(db *sql.DB) ([]SermonRecord, error) {
 }
 
 // --- import ----------------------------------------------------------------
+//
+// # Two forms of every apply
+//
+// Each entity has ApplyX(db, rec), which writes one record in a transaction of
+// its own, and ApplyXTx(tx, rec), which writes it inside the caller's.
+//
+//	ApplyNote(db, rec)            one record, one commit     restore, tests
+//	ApplyNoteTx(tx, rec)          caller's transaction       syncer, a folder at a time
+//
+// The split exists for the cost of a commit. The study database fsyncs on
+// every commit (store.Open keeps bytdb's default), and on a laptop an fsync is
+// most of the 3 ms a commit takes. A new machine's first sync applies every
+// record in the folder, so one commit per record made 2000 notes a six-second
+// wait before the first page. The syncer now applies a whole folder in one
+// transaction and pays for a single fsync; see syncer.applyBatch for how one
+// bad record still fails alone.
+//
+// The Tx forms neither commit nor roll back, and they must issue every
+// statement through tx. A statement sent through the *sql.DB instead would
+// queue behind this transaction's own writer lock (bytdb runs one writable
+// transaction at a time), which bytdb refuses with an error rather than
+// deadlocking.
 
-// ApplyNote writes an incoming note over whatever is here, children included.
+// ApplyNote writes an incoming note over whatever is here, children included,
+// in a transaction of its own. See ApplyNoteTx.
+func ApplyNote(db *sql.DB, rec NoteRecord) error {
+	return inTx(db, "note", rec.ID, func(tx *sql.Tx) error {
+		return ApplyNoteTx(tx, rec)
+	})
+}
+
+// ApplyNoteTx writes an incoming note over whatever is here, children included,
+// inside tx.
 //
 // The caller has already decided this record wins on the clock; this function's
 // job is to make the local row match it exactly. Anchors and tag links are
@@ -319,16 +350,10 @@ func ExportSermons(db *sql.DB) ([]SermonRecord, error) {
 // Tombstoned records go through the same path rather than a delete branch: the
 // record still carries the children it had when it was deleted, so a note that
 // is later undeleted on the other machine comes back whole.
-func ApplyNote(db *sql.DB, rec NoteRecord) error {
+func ApplyNoteTx(tx *sql.Tx, rec NoteRecord) error {
 	if rec.ID == "" {
 		return serr.New("note record has no id")
 	}
-
-	tx, err := db.Begin()
-	if err != nil {
-		return serr.Wrap(err, "cannot begin transaction")
-	}
-	defer func() { _ = tx.Rollback() }()
 
 	res, err := tx.Exec(
 		`UPDATE notes SET title = $1, body_md = $2, created_at = $3,
@@ -356,14 +381,7 @@ func ApplyNote(db *sql.DB, rec NoteRecord) error {
 	if err := writeRefs(tx, rec.ID, rec.Refs, rec.UpdatedAt); err != nil {
 		return err
 	}
-	if err := writeTagLinks(tx, rec.ID, rec.Tags, rec.UpdatedAt); err != nil {
-		return err
-	}
-
-	if err := tx.Commit(); err != nil {
-		return serr.Wrap(err, "cannot commit note from sync", "note", rec.ID)
-	}
-	return nil
+	return writeTagLinks(tx, rec.ID, rec.Tags, rec.UpdatedAt)
 }
 
 // Outcomes of ApplyTag. A tag is the one entity whose incoming record may match
@@ -380,8 +398,24 @@ const (
 	TagMerged = "merged"
 )
 
-// ApplyTag writes an incoming tag, matching on name when the id is unknown, and
-// reports which of the outcomes above happened.
+// ApplyTag writes an incoming tag in a transaction of its own, and reports
+// which of the outcomes above happened. See ApplyTagTx.
+func ApplyTag(db *sql.DB, rec TagRecord) (string, error) {
+	outcome := TagUnchanged
+	err := inTx(db, "tag", rec.ID, func(tx *sql.Tx) error {
+		var err error
+		outcome, err = ApplyTagTx(tx, rec)
+		return err
+	})
+	if err != nil {
+		// Nothing was committed, whatever the apply had decided.
+		return TagUnchanged, err
+	}
+	return outcome, nil
+}
+
+// ApplyTagTx writes an incoming tag inside tx, matching on name when the id is
+// unknown, and reports which of the outcomes above happened.
 //
 // # Why name matching is mandatory, not a nicety
 //
@@ -403,19 +437,16 @@ const (
 // timestamp on every single run, which the run after that would then export,
 // forever. Comparing against the row actually matched is what makes a second
 // sync of an unchanged folder do nothing.
-func ApplyTag(db *sql.DB, rec TagRecord) (outcome string, err error) {
+//
+// TagUnchanged with a nil error means nothing was written: the only statement
+// issued on that path is an UPDATE that matched no row.
+func ApplyTagTx(tx *sql.Tx, rec TagRecord) (outcome string, err error) {
 	if rec.ID == "" {
 		return TagUnchanged, serr.New("tag record has no id")
 	}
 	if strings.TrimSpace(rec.Name) == "" {
 		return TagUnchanged, serr.New("tag record has no name", "tag", rec.ID)
 	}
-
-	tx, err := db.Begin()
-	if err != nil {
-		return TagUnchanged, serr.Wrap(err, "cannot begin transaction")
-	}
-	defer func() { _ = tx.Rollback() }()
 
 	res, err := tx.Exec(
 		`UPDATE tags SET name = $1, descrip = $2, updated_at = $3, deleted_at = $4
@@ -468,10 +499,6 @@ func ApplyTag(db *sql.DB, rec TagRecord) (outcome string, err error) {
 			return TagUnchanged, serr.Wrap(err, "cannot unlink deleted tag", "tag", localID)
 		}
 	}
-
-	if err := tx.Commit(); err != nil {
-		return TagUnchanged, serr.Wrap(err, "cannot commit tag from sync", "tag", rec.ID)
-	}
 	return outcome, nil
 }
 
@@ -514,8 +541,21 @@ func matchTagByName(tx *sql.Tx, name string) (tagMatch, error) {
 	return found, nil
 }
 
-// ApplyXref writes an incoming cross-reference over whatever is here.
+// ApplyXref writes an incoming cross-reference over whatever is here, in a
+// transaction of its own.
+//
+// Before the Tx forms existed this ran its UPDATE and INSERT as two autocommit
+// statements. That was never wrong, because the INSERT ran only when the UPDATE
+// matched nothing, but one transaction makes it a single commit like the rest.
 func ApplyXref(db *sql.DB, rec XrefRecord) error {
+	return inTx(db, "xref", rec.ID, func(tx *sql.Tx) error {
+		return ApplyXrefTx(tx, rec)
+	})
+}
+
+// ApplyXrefTx writes an incoming cross-reference over whatever is here, inside
+// tx.
+func ApplyXrefTx(tx *sql.Tx, rec XrefRecord) error {
 	if rec.ID == "" {
 		return serr.New("cross-reference record has no id")
 	}
@@ -525,7 +565,7 @@ func ApplyXref(db *sql.DB, rec XrefRecord) error {
 	// the containment predicate in XrefsTo would read as an empty range.
 	toEnd := max(rec.To.VerseEnd, rec.To.VerseStart)
 
-	res, err := db.Exec(
+	res, err := tx.Exec(
 		`UPDATE cross_refs SET from_book = $1, from_chapter = $2, from_verse = $3,
 		        to_book = $4, to_chapter = $5, to_verse_start = $6, to_verse_end = $7,
 		        comment = $8, created_at = $9, updated_at = $10, deleted_at = $11
@@ -540,7 +580,7 @@ func ApplyXref(db *sql.DB, rec XrefRecord) error {
 		return nil
 	}
 
-	if _, err := db.Exec(
+	if _, err := tx.Exec(
 		`INSERT INTO cross_refs (id, from_book, from_chapter, from_verse,
 		     to_book, to_chapter, to_verse_start, to_verse_end,
 		     comment, created_at, updated_at, deleted_at)
@@ -553,13 +593,22 @@ func ApplyXref(db *sql.DB, rec XrefRecord) error {
 	return nil
 }
 
-// ApplySermon writes an incoming sermon over whatever is here.
+// ApplySermon writes an incoming sermon over whatever is here, in a
+// transaction of its own (one commit for what used to be two autocommit
+// statements, as with ApplyXref). See ApplySermonTx.
+func ApplySermon(db *sql.DB, rec SermonRecord) error {
+	return inTx(db, "sermon", rec.ID, func(tx *sql.Tx) error {
+		return ApplySermonTx(tx, rec)
+	})
+}
+
+// ApplySermonTx writes an incoming sermon over whatever is here, inside tx.
 //
 // The status is normalized on the way in. "drafting" means a generator is
 // running in THIS process against THIS registry; it can survive a crash on the
 // other machine, and importing it would leave a sermon that looks perpetually
 // busy. The draft text is the honest evidence of what happened.
-func ApplySermon(db *sql.DB, rec SermonRecord) error {
+func ApplySermonTx(tx *sql.Tx, rec SermonRecord) error {
 	if rec.ID == "" {
 		return serr.New("sermon record has no id")
 	}
@@ -571,7 +620,7 @@ func ApplySermon(db *sql.DB, rec SermonRecord) error {
 
 	status := settledStatus(rec.Status, rec.DraftMD)
 
-	res, err := db.Exec(
+	res, err := tx.Exec(
 		`UPDATE sermons SET title = $1, outline = $2, draft_md = $3, status = $4,
 		        created_at = $5, updated_at = $6, deleted_at = $7
 		  WHERE id = $8`,
@@ -584,7 +633,7 @@ func ApplySermon(db *sql.DB, rec SermonRecord) error {
 		return nil
 	}
 
-	if _, err := db.Exec(
+	if _, err := tx.Exec(
 		`INSERT INTO sermons (id, title, outline, draft_md, status, created_at, updated_at, deleted_at)
 		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
 		rec.ID, rec.Title, outline, rec.DraftMD, status,
@@ -595,6 +644,29 @@ func ApplySermon(db *sql.DB, rec SermonRecord) error {
 }
 
 // --- internals -------------------------------------------------------------
+
+// inTx runs fn in a transaction of its own and commits it, rolling back if fn
+// returns an error. what and id name the record in a commit failure, which is
+// the one error fn cannot word itself.
+//
+// The deferred Rollback after a successful Commit is a no-op (database/sql
+// returns ErrTxDone, which is discarded); deferring it unconditionally is what
+// covers fn's early returns and a panic alike.
+func inTx(db *sql.DB, what, id string, fn func(*sql.Tx) error) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return serr.Wrap(err, "cannot begin transaction")
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if err := fn(tx); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return serr.Wrap(err, "cannot commit "+what+" from sync", what, id)
+	}
+	return nil
+}
 
 // allNoteRefs reads every note anchor in one scan, keyed by note.
 func allNoteRefs(db *sql.DB) (map[string][]bible.Ref, error) {

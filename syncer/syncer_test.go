@@ -27,7 +27,7 @@ type host struct {
 	sync  *Syncer
 }
 
-func newHost(t *testing.T, name, syncDir string) *host {
+func newHost(t testing.TB, name, syncDir string) *host {
 	t.Helper()
 
 	st, err := store.Open(cfg.Config{DataDir: t.TempDir()})

@@ -210,17 +210,21 @@ func (s *Syncer) runLocked(doImport, doExport bool) Report {
 	// The four entities are independent, and each one's failure is recorded in
 	// its own line of the report rather than abandoning the pass: a malformed
 	// sermon file must not stop notes from arriving.
+	//
+	// The apply functions are the study package's Tx forms: syncEntity applies
+	// a folder inside one transaction (see applyBatch), so each one must write
+	// through the tx it is handed and never through s.db.
 	rep.Entities = append(rep.Entities,
 		syncEntity(s, study.SyncKindNote, "notes", doImport, doExport,
 			study.ExportNotes,
-			func(rec study.NoteRecord) (applied, error) {
-				return applied{Yes: true}, study.ApplyNote(s.db, rec)
+			func(tx *sql.Tx, rec study.NoteRecord) (applied, error) {
+				return applied{Yes: true}, study.ApplyNoteTx(tx, rec)
 			}),
 
 		syncEntity(s, study.SyncKindTag, "tags", doImport, doExport,
 			study.ExportTags,
-			func(rec study.TagRecord) (applied, error) {
-				outcome, err := study.ApplyTag(s.db, rec)
+			func(tx *sql.Tx, rec study.TagRecord) (applied, error) {
+				outcome, err := study.ApplyTagTx(tx, rec)
 				switch outcome {
 				case study.TagMerged:
 					return applied{Yes: true, Note: "merged \"" + rec.Name +
@@ -235,14 +239,14 @@ func (s *Syncer) runLocked(doImport, doExport bool) Report {
 
 		syncEntity(s, study.SyncKindXref, "xrefs", doImport, doExport,
 			study.ExportXrefs,
-			func(rec study.XrefRecord) (applied, error) {
-				return applied{Yes: true}, study.ApplyXref(s.db, rec)
+			func(tx *sql.Tx, rec study.XrefRecord) (applied, error) {
+				return applied{Yes: true}, study.ApplyXrefTx(tx, rec)
 			}),
 
 		syncEntity(s, study.SyncKindSermon, "sermons", doImport, doExport,
 			study.ExportSermons,
-			func(rec study.SermonRecord) (applied, error) {
-				return applied{Yes: true}, study.ApplySermon(s.db, rec)
+			func(tx *sql.Tx, rec study.SermonRecord) (applied, error) {
+				return applied{Yes: true}, study.ApplySermonTx(tx, rec)
 			}),
 	)
 
@@ -272,7 +276,7 @@ type applied struct {
 func syncEntity[T study.Syncable](s *Syncer, kind, folder string,
 	doImport, doExport bool,
 	export func(*sql.DB) ([]T, error),
-	apply func(T) (applied, error)) EntityReport {
+	apply func(*sql.Tx, T) (applied, error)) EntityReport {
 
 	rep := EntityReport{Kind: kind}
 	dir := s.entityDir(folder)
@@ -291,6 +295,9 @@ func syncEntity[T study.Syncable](s *Syncer, kind, folder string,
 		}
 		stamps := stampsOf(local)
 
+		// The clock comparison is made for the whole folder before anything
+		// is written, so the records that win can be applied together.
+		var due []T
 		for _, rec := range files {
 			// A row we already have and have not changed since the file was
 			// written is the common case by far — most of a sync dir is
@@ -299,20 +306,9 @@ func syncEntity[T study.Syncable](s *Syncer, kind, folder string,
 				rep.Skipped++
 				continue
 			}
-			did, err := apply(rec)
-			if err != nil {
-				rep.fail(err.Error())
-				continue
-			}
-			if !did.Yes {
-				rep.Skipped++
-				continue
-			}
-			rep.Imported++
-			if did.Note != "" {
-				rep.Note(did.Note)
-			}
+			due = append(due, rec)
 		}
+		applyBatch(s.db, folder, due, apply, &rep)
 	}
 
 	if doExport {
@@ -343,6 +339,142 @@ func syncEntity[T study.Syncable](s *Syncer, kind, folder string,
 	}
 
 	return rep
+}
+
+// savepoint names the savepoint applyBatch wraps each record in. One name is
+// enough: at most one is open at a time, since each is released before the next
+// record starts.
+const savepoint = "sync_record"
+
+// applyBatch applies the records that won the clock comparison inside one
+// transaction, and records in rep what happened to each.
+//
+// # Why one transaction
+//
+// The study database fsyncs on every commit, and a commit costs about 3 ms on
+// a laptop, nearly all of it that fsync. Applying a folder one commit per record
+// made a new machine's first sync take 6 s at 2000 notes before the first page
+// was served. A single commit pays for one fsync, however many records the
+// folder holds.
+//
+// # How one bad record still fails alone
+//
+// The report promises that a record which cannot be applied is named and every
+// other record still lands: a malformed tag file must not keep the other tags
+// out. One plain transaction would break that, because after a failed statement
+// bytdb, like Postgres, refuses everything else until the block ends. So each
+// record is applied under a savepoint:
+//
+//	BEGIN
+//	  SAVEPOINT   apply(rec 1) ok        RELEASE
+//	  SAVEPOINT   apply(rec 2) fails     ROLLBACK TO, RELEASE   → reported
+//	  SAVEPOINT   apply(rec 3) no-op     ROLLBACK TO, RELEASE   → skipped
+//	  SAVEPOINT   apply(rec 4) ok        RELEASE
+//	COMMIT        rec 1 and rec 4 land
+//
+// ROLLBACK TO discards whatever the record wrote and clears the failed state,
+// which is what rolling back its own transaction used to do. A bytdb savepoint
+// is a copy-on-write snapshot of the transaction, so taking one per record is
+// O(1). ROLLBACK TO leaves its savepoint in place, as in Postgres, so the
+// RELEASE after it keeps the stack one deep.
+//
+// A record whose apply reports that it changed nothing (a tag already current
+// here under another id) is rolled back too, so "skipped" always means nothing
+// was written. That was already true when ApplyTag ran in its own transaction:
+// it returned that outcome without committing.
+//
+// # When outcomes are counted
+//
+// Imports and no-op skips are counted only once COMMIT succeeds. If the batch
+// cannot be finished (a savepoint statement or the commit fails), one problem
+// line says so and nothing from the batch counts as imported. bytdb describes a
+// failed commit as "durability unknown" rather than "not applied", but either
+// way the next run decides correctly: a row that did not land is still older
+// than its file and is applied again, and a row that did land is skipped.
+// Records that failed on their own are reported as they fail, since they never
+// landed whatever happens to the batch.
+//
+// # What it costs other writers
+//
+// In bytdb's default single-writer mode an open writable transaction holds the
+// writer lock from BEGIN to COMMIT. A page that saves something during a large
+// import therefore waits for the batch, though reads do not, since they run on
+// snapshots. Large batches are first imports, which run at startup before
+// anything is served. During a sync started from the settings page, a save
+// waits for at most one entity's batch: about 0.2 s for 2000 incoming notes.
+// A folder with nothing due takes no transaction at all, so the usual startup
+// import, where every file is already current, never takes the lock.
+func applyBatch[T study.Syncable](db *sql.DB, folder string, due []T,
+	apply func(*sql.Tx, T) (applied, error), rep *EntityReport) {
+
+	if len(due) == 0 {
+		return
+	}
+
+	tx, err := db.Begin()
+	if err != nil {
+		rep.fail("cannot start importing " + folder + ": " + err.Error())
+		return
+	}
+	// A no-op once Commit has run; otherwise it discards a batch abandoned
+	// part-way, which is the only way this function returns before Commit.
+	defer func() { _ = tx.Rollback() }()
+
+	// abandon reports a batch that cannot be finished. Every exit through it
+	// leaves the deferred Rollback to discard what was staged.
+	abandon := func(err error) {
+		rep.fail("could not finish importing " + folder + " (" +
+			plural(len(due), "incoming record") + "): " + err.Error() +
+			". None of them were imported; the next sync will try again")
+	}
+
+	var done []applied // outcomes of records that landed, counted after COMMIT
+	skipped := 0       // records that changed nothing, likewise
+
+	for _, rec := range due {
+		if _, err := tx.Exec("SAVEPOINT " + savepoint); err != nil {
+			abandon(err)
+			return
+		}
+
+		did, err := apply(tx, rec)
+		if err == nil && did.Yes {
+			if _, err := tx.Exec("RELEASE SAVEPOINT " + savepoint); err != nil {
+				abandon(err)
+				return
+			}
+			done = append(done, did)
+			continue
+		}
+
+		// Failed, or changed nothing: discard whatever it wrote either way.
+		if err != nil {
+			rep.fail(err.Error())
+		} else {
+			skipped++
+		}
+		if _, err := tx.Exec("ROLLBACK TO SAVEPOINT " + savepoint); err != nil {
+			abandon(err)
+			return
+		}
+		if _, err := tx.Exec("RELEASE SAVEPOINT " + savepoint); err != nil {
+			abandon(err)
+			return
+		}
+	}
+
+	if err := tx.Commit(); err != nil {
+		abandon(err)
+		return
+	}
+
+	rep.Skipped += skipped
+	for _, did := range done {
+		rep.Imported++
+		if did.Note != "" {
+			rep.Note(did.Note)
+		}
+	}
 }
 
 // stampsOf indexes records by id for the clock comparison.
